@@ -213,7 +213,6 @@ module RIFL #
         );
     end
     else begin
-        for (i = 0; i < N_CHANNEL; i++)
             assign gt_bit_error = {GT_WIDTH*N_CHANNEL{1'b0}};
     end
 
