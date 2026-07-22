@@ -254,6 +254,8 @@ module RIFL #
         .rx_gt_clk_rst     (rx_gt_clk_rst)
     );
     
+    logic tx_clr_sync;
+    logic tx_ce_sync;
     clock_buffer #(
         .GT_RATIO      (GT_RATIO),
         .FRAME_RATIO   (FRAME_RATIO)
@@ -263,7 +265,9 @@ module RIFL #
         .usrclk        (txusrclk),
         .usrclk2       (tx_gt_clk),
         .usrclk3       (tx_frame_clk),
-        .usrclk_active (tx_usr_clk_active)
+        .usrclk_active (tx_usr_clk_active),
+        .clr_sync_o    (tx_clr_sync),
+        .ce_sync_o     (tx_ce_sync)
     );
     clock_buffer #(
         .GT_RATIO      (GT_RATIO),
@@ -274,14 +278,19 @@ module RIFL #
         .usrclk        (rxusrclk),
         .usrclk2       (rx_gt_clk),
         .usrclk3       (rx_frame_clk),
-        .usrclk_active (rx_usr_clk_active)
+        .usrclk_active (rx_usr_clk_active),
+        .clr_sync_o    (),
+        .ce_sync_o     ()
     );
 
     if (N_BOUNDING_GRP != 1) begin
+        //usr_clk joins the TX clock_buffer's BUFG_GT_SYNC group (shares its synchronized CE/CLR)
+        //so its /GT2USER buffer releases with -- and stays phase-aligned to -- tx_frame_clk (the
+        ///FRAME_RATIO divider inside u_tx_clock_buffer).
         BUFG_GT usr_clk_bufg (
-            .CE(1'b1),
+            .CE(tx_ce_sync),
             .CEMASK(1'b0),
-            .CLR(tx_gt_clk_rst),
+            .CLR(tx_clr_sync),
             .CLRMASK(1'b0),
             .DIV(GT2USER_DIV_CODE),
             .I(tx_gt_src_clk),
@@ -293,7 +302,7 @@ module RIFL #
             .clk_slow (tx_frame_clk),
             .clk_fast (usr_clk),
             .cnt      (usr_clk_cnt)
-        );        
+        );
     end
     else begin
         assign usr_clk = tx_frame_clk;

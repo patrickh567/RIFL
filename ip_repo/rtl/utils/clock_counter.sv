@@ -20,6 +20,13 @@ module clock_counter #
     input logic clk_fast,
     output logic [$clog2(RATIO)-1:0] cnt = {$clog2(RATIO){1'b0}}
 );
+    // NOTE: counter is intentionally free-running (no reset).  A shared-reset variant was tried
+    // (reset slow_flag/fast_flag/cnt from tx_frame_rst to co-release with the merge state) and it
+    // REGRESSED all links on silicon (link-3 25/64, links 0/1 newly dirty): sharing the reset
+    // signal does NOT make the counter and merge FFs release on the same clock edge (separate
+    // reset routing/skew), it only couples the counter to the skewed reset-release.  The correct
+    // link-3 fix is to de-skew the merge reset (de-promote its phys_opt BUFGCE), not to move the
+    // counter.  See memory rifl-bufg-gt-sync-phase-align.
     logic slow_flag = 1'b0;
     logic fast_flag[RATIO-1:0];
     always_ff @(posedge clk_slow) begin

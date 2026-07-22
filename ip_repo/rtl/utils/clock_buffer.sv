@@ -22,7 +22,11 @@ module clock_buffer #
     output logic usrclk,
     output logic usrclk2,
     output logic usrclk3,
-    output logic usrclk_active
+    output logic usrclk_active,
+    //synchronized CE/CLR for this GT-source clock group, exported so a co-source BUFG_GT in the
+    //parent (usr_clk_bufg) can join the SAME BUFG_GT_SYNC and phase-align to these dividers.
+    output logic clr_sync_o,
+    output logic ce_sync_o
 );
     localparam bit [2:0] GT_DIV_CODE = GT_RATIO - 1'b1;
     localparam bit [2:0] FRAME_DIV_CODE = FRAME_RATIO - 1'b1;
@@ -30,34 +34,54 @@ module clock_buffer #
     (* ASYNC_REG = "TRUE" *) logic usrclk_active_meta = 1'b0;
     (* ASYNC_REG = "TRUE" *) logic usrclk_active_sync = 1'b0;
 
+    //Synchronize CE/CLR to the shared GT source clock so every co-source BUFG_GT divider is
+    //released on the SAME src_clk edge -> the /FRAME_RATIO clock (usrclk3=frame_clk) comes up
+    //phase-deterministic vs the /1 clocks on every reset, retiring the per-reset phase lottery.
+    //UG572-sanctioned topology; replaces the illegal constant CE / raw async CLR.  clr_sync_o/
+    //ce_sync_o are threaded to usr_clk_bufg in the parent so it joins the same aligned group.
+    logic clr_sync;
+    logic ce_sync;
+    BUFG_GT_SYNC bufg_sync_inst (
+        .CESYNC  (ce_sync),
+        .CLRSYNC (clr_sync),
+        .CE      (1'b1),
+        .CLK     (src_clk),
+        .CLR     (rst)
+    );
+    assign clr_sync_o = clr_sync;
+    assign ce_sync_o  = ce_sync;
+
     BUFG_GT bufg_inst1 (
-        .CE(1'b1),
+        .CE(ce_sync),
         .CEMASK(1'b0),
-        .CLR(rst),
+        .CLR(clr_sync),
         .CLRMASK(1'b0),
         .DIV(3'b0),
         .I(src_clk),
         .O(usrclk)
     );
     BUFG_GT bufg_inst2 (
-        .CE(1'b1),
+        .CE(ce_sync),
         .CEMASK(1'b0),
-        .CLR(rst),
+        .CLR(clr_sync),
         .CLRMASK(1'b0),
         .DIV(GT_DIV_CODE),
         .I(src_clk),
         .O(usrclk2)
     );
     BUFG_GT bufg_inst3 (
-        .CE(1'b1),
+        .CE(ce_sync),
         .CEMASK(1'b0),
-        .CLR(rst),
+        .CLR(clr_sync),
         .CLRMASK(1'b0),
         .DIV(FRAME_DIV_CODE),
         .I(src_clk),
         .O(usrclk3)
     );
 
+    //Active handshake stays on the raw async rst (a fabric reset).  CLRSYNC is a DEDICATED
+    //clock-network output that can only reach BUFG_GT.CLR pins -- driving these SLICE FF resets
+    //from clr_sync makes the net unroutable (Route 35-54).  clr_sync drives ONLY BUFG_GT.CLR.
     always_ff @(posedge usrclk2, posedge rst) begin
         if (rst) begin
             usrclk_active_meta <= 1'b0;
