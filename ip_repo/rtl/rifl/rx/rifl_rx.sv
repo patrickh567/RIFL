@@ -93,6 +93,13 @@ module rifl_rx #
 //then recovers exactly as for a CRC-bad frame).
     logic rx_error_vcode;
     logic [5:0] ovf_err_hold;
+//async-FIFO pointer-excursion flag (HARDENED 2026-08): sticky from the fifo's own
+//magnitude fences (the silent -512/+-1088-bit splice mechanism, silicon-diagnosed).
+//Synced into rx_gt_clk for the escalation edge-detect; observe-only level for the CSR.
+    logic afifo_ptr_err;
+    (* ASYNC_REG = "TRUE" *) logic afifo_ptr_err_meta = 1'b0;
+    (* ASYNC_REG = "TRUE" *) logic afifo_ptr_err_sync = 1'b0;
+    logic afifo_ptr_err_sync_d = 1'b0;
 
     rx_aligner #(
         .DWIDTH        (GT_WIDTH),
@@ -164,7 +171,8 @@ module rifl_rx #
         .s_axis_tready (afifo_tready),
         .m_axis_tdata  (dwidth_conv_in),
         .m_axis_tvalid (dwidth_conv_in_vld),
-        .m_axis_tready (1'b1)
+        .m_axis_tready (1'b1),
+        .ptr_err       (afifo_ptr_err)
     );
 
     // Sticky async-FIFO overflow.  This FIFO has NO write-side flow control
@@ -177,7 +185,16 @@ module rifl_rx #
         else if (isdata & ~afifo_tready)
             afifo_overflow <= 1'b1;
     end
-    assign rx_async_fifo_overflow = afifo_overflow;
+    // pointer-excursion: sync the fifo's sticky flag into rx_gt_clk and edge-detect so
+    // a recovered excursion (bounded word loss inside the fifo, downstream of the frame
+    // checker) rides the SAME bad-frame escalation as an overflow drop.
+    always_ff @(posedge rx_gt_clk) begin
+        afifo_ptr_err_meta   <= afifo_ptr_err;
+        afifo_ptr_err_sync   <= afifo_ptr_err_meta;
+        afifo_ptr_err_sync_d <= afifo_ptr_err_sync;
+    end
+    // sticky CSR view: overflow OR pointer excursion (both observe-only levels)
+    assign rx_async_fifo_overflow = afifo_overflow | afifo_ptr_err_sync;
 
     // Escalate a drop into the receive-error path.  rx_error crosses to the tx
     // domain through a plain level synchronizer, so hold the event for 64 rx_gt_clk
@@ -187,7 +204,7 @@ module rifl_rx #
     always_ff @(posedge rx_gt_clk) begin
         if (rx_frame_rst)
             ovf_err_hold <= '0;
-        else if (isdata & ~afifo_tready)
+        else if ((isdata & ~afifo_tready) | (afifo_ptr_err_sync & ~afifo_ptr_err_sync_d))
             ovf_err_hold <= '1;
         else if (|ovf_err_hold)
             ovf_err_hold <= ovf_err_hold - 1'b1;
