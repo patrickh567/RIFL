@@ -50,7 +50,11 @@ module rx_dwidth_conv #
         assign dwidth_conv_out_tlast = rifl_rx_meta[1];
         always_comb begin
             rifl_rx_meta = din[DWIDTH-3-:2];
-            dwidth_conv_out_tvalid = (|rifl_rx_meta[0]) & crc_good & din_valid;
+            //BUGFIX (latent; this branch doesn't elaborate at GT_WIDTH!=FRAME_WIDTH): was
+            //`(|rifl_rx_meta[0])` -- a reduction-OR of a single bit selects only ABV, so
+            //meta==2'b10 (EOP, partial bytes) dropped the whole final frame.  Siblings at
+            //the other three emit sites all use the full-vector `(|rifl_rx_meta)`.
+            dwidth_conv_out_tvalid = (|rifl_rx_meta) & crc_good & din_valid;
         end
     end
     else begin

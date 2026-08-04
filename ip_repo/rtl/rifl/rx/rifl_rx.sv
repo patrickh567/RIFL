@@ -50,7 +50,13 @@ module rifl_rx #
     output logic local_fc,
     output logic remote_fc,
 //async-FIFO overflow (sticky ppm-drop indicator, observe-only)
-    output logic rx_async_fifo_overflow
+    output logic rx_async_fifo_overflow,
+//lane-FIFO write-side drop event (isdata beat arriving while the elastic buffer
+//cannot accept -- the silent post-CRC loss path; observe-only, tx_frame domain)
+    output logic fifo_drop_dbg,
+//C3 bisection tap T2: PRBS-31 integrity of this lane just after rx_dwidth_conv
+//(post-descrambler, pre-sync-FIFO).  {miss, err_cnt[7:0], first_pos[7:0]} @tx_gt_clk.
+    output logic [16:0] tap2_dbg
 );
     localparam int BUFFER_DEPTH = 1 << (FRAME_ID_WIDTH+1);
     localparam int PAUSE_ON_VAL = 2*BUFFER_DEPTH/3;
@@ -163,7 +169,15 @@ module rifl_rx #
         .DWIDTH (GT_WIDTH+2),
         .DEPTH  (32)
     ) u_rifl_axis_async_fifo(
-        .rst           (rst),
+        //rx_frame_rst, NOT raw rst (2026-08 bring-up wedge fix): the XPM fifo's reset
+        //FSM requires its clocks stable while rst sequences, but raw rst deasserts long
+        //before the recovered rx clock exists/stabilizes at CDR lock -- ~61% of resets
+        //left one lane's fifo reset-wedged (rd_rst_busy stuck -> lane dead -> merge
+        //blocked -> internal buffers fill -> local_fc PAUSE -> peer TX frozen at 6
+        //frames).  rx_frame_rst is the same rst, re-synced on the RECOVERED frame
+        //clock (releases only after that domain is alive) -- the reset every sibling
+        //block in this front end already uses.
+        .rst           (rx_frame_rst),
         .s_axis_aclk   (rx_gt_clk),
         .m_axis_aclk   (tx_gt_clk),
         .s_axis_tdata  ({crc_good,sof_descrambler,descrambled_data}),
@@ -173,6 +187,25 @@ module rifl_rx #
         .m_axis_tvalid (dwidth_conv_in_vld),
         .m_axis_tready (1'b1),
         .ptr_err       (afifo_ptr_err)
+    );
+
+//write-side drop monitor: the frame parser pushes unconditionally, so a beat
+//presented while the buffer can't accept is lost silently (post-CRC).  Detect in
+//the write domain, stretch so the level survives the domain hop, sync like every
+//other rx-side event flag.  Episode counting happens in the harness capture.
+    logic [31:0] drop_stretch = '0;
+    always_ff @(posedge rx_gt_clk) begin
+        if (rx_frame_rst)
+            drop_stretch <= '0;
+        else
+            drop_stretch <= {drop_stretch[30:0], isdata & ~afifo_tready};
+    end
+    sync_signle_bit sync_fifo_drop(
+        .clk_in  (rx_gt_clk),
+        .clk_out (tx_frame_clk),
+        .rst     (rst),
+        .din     (|drop_stretch),
+        .dout    (fifo_drop_dbg)
     );
 
     // Sticky async-FIFO overflow.  This FIFO has NO write-side flow control
@@ -245,6 +278,11 @@ module rifl_rx #
         .crc_good (dwidth_conv_in[GT_WIDTH+1]),
         .din_valid(dwidth_conv_in_vld)
     );
+
+    //T2 tap REMOVED (2026-08): the temporal split decimates each lane's stream
+    //(every 4th user beat), so a PRBS recurrence check saturates immediately and
+    //carries no information.  Port retained for interface stability; reads zero.
+    assign tap2_dbg = 17'b0;
 
     rifl_axis_sync_fifo #(
         .DWIDTH (PAYLOAD_WIDTH),

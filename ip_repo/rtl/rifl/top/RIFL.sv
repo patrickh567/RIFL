@@ -76,7 +76,15 @@ module RIFL #
 //rx async-FIFO overflow (sticky, per channel, from rifl_core/rifl_rx)
     output logic comp_locked,
     output logic [1:0] comp_type,
-    output logic [N_CHANNEL-1:0] rx_fifo_overflow
+    output logic [N_CHANNEL-1:0] rx_fifo_overflow,
+//C3 bisection taps (PRBS-31 integrity at interior datapath stages; quasi-static debug)
+    output logic [31:0] tap_t1t3_dbg,   // {t3_pos, t3_err, t1_pos, t1_err}
+    output logic [31:0] tap_t2e_dbg,    // per-bonding-group T2 err counts {g3,g2,g1,g0}
+    output logic [31:0] tap_t2p_dbg,    // per-bonding-group T2 first positions
+    output logic [31:0] tap_misc_dbg,   // {26'b0, t3_miss, t1_miss, t2_miss[3:0]}
+//post-CRC window instruments (2026-08): lane-FIFO write drops + merge cadence slips
+    output logic [N_CHANNEL-1:0] fifo_drop_dbg,
+    output logic [FRAME_WIDTH*N_CHANNEL/USER_WIDTH-1:0] merge_slip_dbg  //one per bonding group
 );
     localparam int CRC_WIDTH = 12;
     localparam int CRC_POLY = 12'h02f;
@@ -165,6 +173,7 @@ module RIFL #
     logic [CHANNEL_PER_GRP-1:0] rx_aligned_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_error_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_fifo_overflow_core[N_BOUNDING_GRP-1:0];
+    logic [CHANNEL_PER_GRP-1:0] fifo_drop_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_pause_request_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_retrans_request_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] local_fc_core[N_BOUNDING_GRP-1:0];
@@ -368,6 +377,93 @@ module RIFL #
         assign tx_narrow_tready = rifl_core_tx_tready[0];
     end
     
+    //C3 bisection taps ------------------------------------------------------------------
+    //T1: TX-side lane stream right after tx_axis_conv (corruption here = TX half).
+    //T3: RX-side lane stream right after the temporal merge (pre rx_axis_conv).
+    //T2 (inside each rifl_rx): per-lane post-rx_dwidth_conv (see rifl_rx.sv).
+    logic [16:0] tap2_core [N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];
+    logic [16:0] tap2_sync [N_BOUNDING_GRP-1:0];
+    logic [7:0] tap1_err, tap1_pos, tap3_err, tap3_pos;
+    logic tap1_miss, tap3_miss;
+
+    rifl_prbs_tap u_tap1 (
+        .clk        (usr_clk),
+        .rst        (tx_frame_rst|tx_poweron_rst),
+        .tdata_i    (tx_narrow_tdata),
+        .tkeep_i    (tx_narrow_tkeep),
+        .tlast_i    (tx_narrow_tlast),
+        .tvalid_i   (tx_narrow_tvalid & tx_narrow_tready),
+        .err_cnt_o  (tap1_err),
+        .first_pos_o(tap1_pos),
+        .miss_o     (tap1_miss)
+    );
+    //T4: the IP's user output itself (post rx_axis_conv, native 256b BIST convention).
+    //Splits the remaining window: T4 dirty => rx_axis_conv; T4 clean + endpoint dirty
+    //=> outside the IP (subsystem wiring / checker input capture).
+    logic [7:0] tap4_err, tap4_pos;
+    logic tap4_miss;
+    rifl_prbs_tap #(
+        .LANE_W  (USER_WIDTH),
+        .USER_W  (USER_WIDTH),
+        .REGROUP (1'b0)
+    ) u_tap4 (
+        .clk        (usr_clk),
+        .rst        (tx_frame_rst|tx_poweron_rst),
+        .tdata_i    (m_axis_tdata),
+        .tkeep_i    (m_axis_tkeep),
+        .tlast_i    (m_axis_tlast),
+        .tvalid_i   (m_axis_tvalid & m_axis_tready),
+        .err_cnt_o  (tap4_err),
+        .first_pos_o(tap4_pos),
+        .miss_o     (tap4_miss)
+    );
+
+    rifl_prbs_tap u_tap3 (
+        .clk        (usr_clk),
+        .rst        (tx_frame_rst|tx_poweron_rst),
+        .tdata_i    (rx_narrow_tdata),
+        .tkeep_i    (rx_narrow_tkeep),
+        .tlast_i    (rx_narrow_tlast),
+        .tvalid_i   (rx_narrow_tvalid & rx_narrow_tready),
+        .err_cnt_o  (tap3_err),
+        .first_pos_o(tap3_pos),
+        .miss_o     (tap3_miss)
+    );
+
+    //T2 values are quasi-static (saturating count + latched position): plain
+    //multi-bit sync from tx_gt_clk into usr_clk is adequate for a debug readout.
+    for (i = 0; i < N_BOUNDING_GRP; i++) begin: g_tap2_sync
+        sync_signle_bit #(
+            .SIZE      (17),
+            .N_STAGE   (2),
+            .INPUT_REG (0)
+        ) u_tap2_sync (
+            .clk_in  (tx_gt_clk),
+            .clk_out (usr_clk),
+            .rst     (1'b0),
+            .din     (tap2_core[i][0]),
+            .dout    (tap2_sync[i])
+        );
+    end
+
+    always_comb begin
+        tap_t1t3_dbg = {tap3_pos, tap3_err, tap1_pos, tap1_err};
+        tap_t2e_dbg  = '0;
+        tap_t2p_dbg  = '0;
+        tap_misc_dbg = '0;
+        for (int g = 0; g < N_BOUNDING_GRP && g < 4; g++) begin
+            tap_t2e_dbg[g*8 +: 8] = tap2_sync[g][15:8];
+            tap_t2p_dbg[g*8 +: 8] = tap2_sync[g][7:0];
+            tap_misc_dbg[g]       = tap2_sync[g][16];
+        end
+        tap_misc_dbg[4] = tap1_miss;
+        tap_misc_dbg[5] = tap3_miss;
+        tap_misc_dbg[13:6]  = tap4_err;
+        tap_misc_dbg[21:14] = tap4_pos;
+        tap_misc_dbg[22]    = tap4_miss;
+    end
+
+
     for (i = 0; i < N_BOUNDING_GRP; i++) begin
         rifl_core #(
             .N_CHANNEL      (CHANNEL_PER_GRP),
@@ -411,11 +507,28 @@ module RIFL #
             .rx_retrans_request    (rx_retrans_request_core[i]),
             .local_fc              (local_fc_core[i]),
             .remote_fc             (remote_fc_core[i]),
-            .rx_fifo_overflow      (rx_fifo_overflow_core[i])
+            .rx_fifo_overflow      (rx_fifo_overflow_core[i]),
+            .fifo_drop_dbg         (fifo_drop_core[i]),
+            .tap2_dbg              (tap2_core[i])
         );
     end
 
     if (N_BOUNDING_GRP != 1) begin
+        //merge-input cadence monitors: one per bonding group, watching the same
+        //stream/phase-counter pair the merge itself consumes
+        for (genvar g = 0; g < N_BOUNDING_GRP; g++) begin: g_slipmon
+            rifl_slip_mon #(
+                .DWIDTH    (SPATIAL_CB_WIDTH),
+                .CNT_WIDTH (USER_CNT_WIDTH)
+            ) u_slip_mon (
+                .clk      (usr_clk),
+                .rst      (tx_frame_rst|tx_poweron_rst),
+                .clk_cnt  (usr_clk_cnt),
+                .tdata_i  (rifl_core_rx_tdata[g]),
+                .tvalid_i (rifl_core_rx_tvalid[g]),
+                .slip_o   (merge_slip_dbg[g])
+            );
+        end
         rx_temporal_cb #(
             .DWIDTH (SPATIAL_CB_WIDTH),
             .RATIO  (N_BOUNDING_GRP)
@@ -436,6 +549,7 @@ module RIFL #
         );
     end
     else begin
+        assign merge_slip_dbg = '0;
         assign rx_narrow_tdata = rifl_core_rx_tdata[0];
         assign rx_narrow_tkeep = rifl_core_rx_tkeep[0];
         assign rx_narrow_tlast = rifl_core_rx_tlast[0];
@@ -476,6 +590,7 @@ module RIFL #
         end
     end
 
+
 //stats
     for (i = 0; i < N_BOUNDING_GRP; i++) begin
         for (j = 0; j < CHANNEL_PER_GRP; j++) begin
@@ -485,6 +600,7 @@ module RIFL #
             assign rx_up[i*CHANNEL_PER_GRP+j] = rx_up_core[i][j];
             assign rx_error[i*CHANNEL_PER_GRP+j] = rx_error_core[i][j];
             assign rx_fifo_overflow[i*CHANNEL_PER_GRP+j] = rx_fifo_overflow_core[i][j];
+            assign fifo_drop_dbg[i*CHANNEL_PER_GRP+j] = fifo_drop_core[i][j];
             assign rx_pause_request[i*CHANNEL_PER_GRP+j] = rx_pause_request_core[i][j];
             assign rx_retrans_request[i*CHANNEL_PER_GRP+j] = rx_retrans_request_core[i][j];
             assign local_fc[i*CHANNEL_PER_GRP+j] = local_fc_core[i][j];

@@ -72,7 +72,10 @@ module rifl_core #
     output logic [N_CHANNEL-1:0] local_fc,
     output logic [N_CHANNEL-1:0] remote_fc,
     //rx async-FIFO overflow (sticky, per channel)
-    output logic [N_CHANNEL-1:0] rx_fifo_overflow
+    output logic [N_CHANNEL-1:0] rx_fifo_overflow,
+    output logic [N_CHANNEL-1:0] fifo_drop_dbg,
+    //C3 bisection tap T2 (per channel, from rifl_rx)
+    output logic [16:0] tap2_dbg[N_CHANNEL-1:0]
 );
 //tx
     logic [PAYLOAD_WIDTH-1:0] tx_lane_tdata[N_CHANNEL-1:0];
@@ -174,7 +177,9 @@ module rifl_core #
             .retrans_req    (rx_retrans_request[i]),
             .local_fc       (local_fc[i]),
             .remote_fc      (remote_fc[i]),
-            .rx_async_fifo_overflow (rx_fifo_overflow[i])
+            .rx_async_fifo_overflow (rx_fifo_overflow[i]),
+            .fifo_drop_dbg  (fifo_drop_dbg[i]),
+            .tap2_dbg       (tap2_dbg[i])
         );
     end
 

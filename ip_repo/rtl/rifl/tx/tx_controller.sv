@@ -231,7 +231,12 @@ module rifl_shiftreg #(
 
     always_ff @(posedge clk) begin
         if (~shiftreg_ready)
-            shiftreg[0] <= {2'b01,{(PAYLOAD_WIDTH+2){1'b0}}};
+            //BUGFIX (width truncation, behavior-preserving): the original
+            //`{2'b01,{(PAYLOAD_WIDTH+2){1'b0}}}` built 244 bits for this 242-bit register;
+            //Verilog truncated the 2'b01 tag from the MSB, so silicon has always primed
+            //with all-zeros (meta 2'b00 = invalid prefill, which RX correctly discards).
+            //Make that explicit rather than relying on silent truncation.
+            shiftreg[0] <= {(PAYLOAD_WIDTH+2){1'b0}};
         else if (enable)
             shiftreg[0] <= data_in;
         if (~shiftreg_ready | enable)
