@@ -74,6 +74,9 @@ module rifl_core #
     //rx async-FIFO overflow (sticky, per channel)
     output logic [N_CHANNEL-1:0] rx_fifo_overflow,
     output logic [N_CHANNEL-1:0] fifo_drop_dbg,
+    output logic [N_CHANNEL-1:0] sf_ovf_dbg,
+    output logic [7:0] sf_hwm_dbg[N_CHANNEL-1:0],
+    output logic [N_CHANNEL-1:0] gb_mm_dbg,
     //C3 bisection tap T2 (per channel, from rifl_rx)
     output logic [16:0] tap2_dbg[N_CHANNEL-1:0]
 );
@@ -179,6 +182,9 @@ module rifl_core #
             .remote_fc      (remote_fc[i]),
             .rx_async_fifo_overflow (rx_fifo_overflow[i]),
             .fifo_drop_dbg  (fifo_drop_dbg[i]),
+            .sf_ovf_dbg     (sf_ovf_dbg[i]),
+            .sf_hwm_dbg     (sf_hwm_dbg[i]),
+            .gb_mm_dbg      (gb_mm_dbg[i]),
             .tap2_dbg       (tap2_dbg[i])
         );
     end

@@ -84,7 +84,11 @@ module RIFL #
     output logic [31:0] tap_misc_dbg,   // {26'b0, t3_miss, t1_miss, t2_miss[3:0]}
 //post-CRC window instruments (2026-08): lane-FIFO write drops + merge cadence slips
     output logic [N_CHANNEL-1:0] fifo_drop_dbg,
-    output logic [FRAME_WIDTH*N_CHANNEL/USER_WIDTH-1:0] merge_slip_dbg  //one per bonding group
+    output logic [FRAME_WIDTH*N_CHANNEL/USER_WIDTH-1:0] merge_slip_dbg, //one per bonding group
+//post-CRC residual-window instruments (coreRev 20)
+    output logic [N_CHANNEL-1:0] sf_ovf_dbg,
+    output logic [N_CHANNEL-1:0] gb_mm_dbg,
+    output logic [31:0] sf_hwm_dbg     //4 lanes x 8-bit sync-FIFO high watermark
 );
     localparam int CRC_WIDTH = 12;
     localparam int CRC_POLY = 12'h02f;
@@ -174,6 +178,9 @@ module RIFL #
     logic [CHANNEL_PER_GRP-1:0] rx_error_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_fifo_overflow_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] fifo_drop_core[N_BOUNDING_GRP-1:0];
+    logic [CHANNEL_PER_GRP-1:0] sf_ovf_core[N_BOUNDING_GRP-1:0];
+    logic [7:0] sf_hwm_core[N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];
+    logic [CHANNEL_PER_GRP-1:0] gb_mm_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_pause_request_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_retrans_request_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] local_fc_core[N_BOUNDING_GRP-1:0];
@@ -509,6 +516,9 @@ module RIFL #
             .remote_fc             (remote_fc_core[i]),
             .rx_fifo_overflow      (rx_fifo_overflow_core[i]),
             .fifo_drop_dbg         (fifo_drop_core[i]),
+            .sf_ovf_dbg            (sf_ovf_core[i]),
+            .sf_hwm_dbg            (sf_hwm_core[i]),
+            .gb_mm_dbg             (gb_mm_core[i]),
             .tap2_dbg              (tap2_core[i])
         );
     end
@@ -601,6 +611,9 @@ module RIFL #
             assign rx_error[i*CHANNEL_PER_GRP+j] = rx_error_core[i][j];
             assign rx_fifo_overflow[i*CHANNEL_PER_GRP+j] = rx_fifo_overflow_core[i][j];
             assign fifo_drop_dbg[i*CHANNEL_PER_GRP+j] = fifo_drop_core[i][j];
+            assign sf_ovf_dbg[i*CHANNEL_PER_GRP+j] = sf_ovf_core[i][j];
+            assign gb_mm_dbg[i*CHANNEL_PER_GRP+j] = gb_mm_core[i][j];
+            assign sf_hwm_dbg[(i*CHANNEL_PER_GRP+j)*8 +: 8] = sf_hwm_core[i][j];
             assign rx_pause_request[i*CHANNEL_PER_GRP+j] = rx_pause_request_core[i][j];
             assign rx_retrans_request[i*CHANNEL_PER_GRP+j] = rx_retrans_request_core[i][j];
             assign local_fc[i*CHANNEL_PER_GRP+j] = local_fc_core[i][j];

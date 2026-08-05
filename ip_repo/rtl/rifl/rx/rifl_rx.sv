@@ -54,6 +54,13 @@ module rifl_rx #
 //lane-FIFO write-side drop event (isdata beat arriving while the elastic buffer
 //cannot accept -- the silent post-CRC loss path; observe-only, tx_frame domain)
     output logic fifo_drop_dbg,
+//sync-FIFO overfill event (gearbox beat offered while the depth-128 rx user buffer
+//is full: wr_en is unconditional so this corrupts silently; tx_frame domain)
+    output logic sf_ovf_dbg,
+//sync-FIFO occupancy high watermark since reset (quasi-static; tx_frame domain)
+    output logic [7:0] sf_hwm_dbg,
+//gearbox shadow-copy mismatch event (lockstep divergence detector; tx_frame domain)
+    output logic gb_mm_dbg,
 //C3 bisection tap T2: PRBS-31 integrity of this lane just after rx_dwidth_conv
 //(post-descrambler, pre-sync-FIFO).  {miss, err_cnt[7:0], first_pos[7:0]} @tx_gt_clk.
     output logic [16:0] tap2_dbg
@@ -283,6 +290,57 @@ module rifl_rx #
     //(every 4th user beat), so a PRBS recurrence check saturates immediately and
     //carries no information.  Port retained for interface stability; reads zero.
     assign tap2_dbg = 17'b0;
+
+    //sync-FIFO invariants: the producer (gearbox) never looks at s_ready, so an
+    //offer-while-full is a silent corruption; count offers and track the high water.
+    always_ff @(posedge tx_frame_clk) begin
+        if (tx_frame_rst) begin
+            sf_ovf_dbg <= 1'b0;
+            sf_hwm_dbg <= 8'd0;
+        end
+        else begin
+            sf_ovf_dbg <= dwidth_conv_out_tvalid & ~s_ready;
+            if (8'(rxbuffer_cnt) > sf_hwm_dbg)
+                sf_hwm_dbg <= 8'(rxbuffer_cnt);
+        end
+    end
+
+    //gearbox lockstep shadow: second copy in the t-1 world, outputs must match
+    logic gb_mm_pulse;
+    rifl_gearbox_shadow #(
+        .DWIDTH (GT_WIDTH),
+        .FRAME_WIDTH (FRAME_WIDTH),
+        .PAYLOAD_WIDTH (PAYLOAD_WIDTH),
+        .CNT_WIDTH (CNT_WIDTH)
+    ) u_gb_shadow (
+        .clk        (tx_gt_clk),
+        .rst        (tx_frame_rst),
+        .clk_cnt    (clk_cnt),
+        .din        (dwidth_conv_in[GT_WIDTH-1:0]),
+        .data_sof   (dwidth_conv_in[GT_WIDTH]),
+        .crc_good   (dwidth_conv_in[GT_WIDTH+1]),
+        .din_valid  (dwidth_conv_in_vld),
+        .prim_tdata (dwidth_conv_out_tdata),
+        .prim_tkeep (dwidth_conv_out_tkeep),
+        .prim_tlast (dwidth_conv_out_tlast),
+        .prim_tvalid(dwidth_conv_out_tvalid),
+        .mismatch_o (gb_mm_pulse)
+    );
+    //stretch so the level survives the hop to the capture domain, sync like siblings
+    logic [7:0] gb_mm_stretch = '0;
+    always_ff @(posedge tx_gt_clk) begin
+        if (tx_frame_rst)
+            gb_mm_stretch <= '0;
+        else
+            gb_mm_stretch <= {gb_mm_stretch[6:0], gb_mm_pulse};
+    end
+    sync_signle_bit sync_gb_mm(
+        .clk_in  (tx_gt_clk),
+        .clk_out (tx_frame_clk),
+        .rst     (rst),
+        .din     (|gb_mm_stretch),
+        .dout    (gb_mm_dbg)
+    );
 
     rifl_axis_sync_fifo #(
         .DWIDTH (PAYLOAD_WIDTH),
