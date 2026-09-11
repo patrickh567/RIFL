@@ -88,7 +88,9 @@ module RIFL #
 //post-CRC residual-window instruments (coreRev 20)
     output logic [N_CHANNEL-1:0] sf_ovf_dbg,
     output logic [N_CHANNEL-1:0] gb_mm_dbg,
-    output logic [31:0] sf_hwm_dbg     //4 lanes x 8-bit sync-FIFO high watermark
+    output logic [31:0] sf_hwm_dbg,    //4 lanes x 8-bit sync-FIFO high watermark
+//GT buffer-bypass calibration observability (coreRev 22): raw levels
+    output logic [4:0] gt_cal_dbg      // {cdr_stable, btx_err, btx_done, brx_err, brx_done}
 );
     localparam int CRC_WIDTH = 12;
     localparam int CRC_POLY = 12'h02f;
@@ -267,7 +269,9 @@ module RIFL #
         .tx_usr_clk_active (tx_usr_clk_active),
         .rx_usr_clk_active (rx_usr_clk_active),
         .tx_gt_clk_rst     (tx_gt_clk_rst),
-        .rx_gt_clk_rst     (rx_gt_clk_rst)
+        .rx_gt_clk_rst     (rx_gt_clk_rst),
+        .cal_dbg           (gt_cal_dbg[3:0]),
+        .cdr_stable_dbg    (gt_cal_dbg[4])
     );
     
     logic tx_clr_sync;

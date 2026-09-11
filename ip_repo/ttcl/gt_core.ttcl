@@ -56,7 +56,12 @@ module rifl_gt_wrapper # (
     input logic tx_usr_clk_active,
     input logic rx_usr_clk_active,
     output logic tx_gt_clk_rst,
-    output logic rx_gt_clk_rst
+    output logic rx_gt_clk_rst,
+//calibration observability: raw levels of the buffer-bypass alignment flags and
+//the reset helper's CDR-stability view.  done/error live in the usrclk2 domains
+//(quasi-static levels), cdr_stable on init_clk.  Observe-only.
+    output logic [3:0] cal_dbg,       // {btx_err, btx_done, brx_err, brx_done}
+    output logic cdr_stable_dbg
 );
 //clks
     localparam int MASTER_CHAN_IDX = N_CHANNEL == 1 ? 0 : N_CHANNEL/2-1;
@@ -76,6 +81,9 @@ module rifl_gt_wrapper # (
     logic rst_rx_done_gt;
     logic bypass_tx_done_gt;
     logic bypass_rx_done_gt;
+    logic bypass_tx_error_gt;
+    logic bypass_rx_error_gt;
+    logic cdr_stable_gt;
     logic [N_CHANNEL-1:0] txpmaresetdone_out;
     logic [N_CHANNEL-1:0] txprgdivresetdone_out;
     logic [N_CHANNEL-1:0] rxpmaresetdone_out;
@@ -136,18 +144,18 @@ module rifl_gt_wrapper # (
         .gtwiz_buffbypass_tx_reset_in            (bypass_tx_reset_gt),
         .gtwiz_buffbypass_tx_start_user_in       (1'b0),
         .gtwiz_buffbypass_tx_done_out            (bypass_tx_done_gt),
-        .gtwiz_buffbypass_tx_error_out           (),
+        .gtwiz_buffbypass_tx_error_out           (bypass_tx_error_gt),
         .gtwiz_buffbypass_rx_reset_in            (bypass_rx_reset_gt),
         .gtwiz_buffbypass_rx_start_user_in       (1'b0),
         .gtwiz_buffbypass_rx_done_out            (bypass_rx_done_gt),
-        .gtwiz_buffbypass_rx_error_out           (),
+        .gtwiz_buffbypass_rx_error_out           (bypass_rx_error_gt),
         .gtwiz_reset_clk_freerun_in              (init_clk),
         .gtwiz_reset_all_in                      (gt_init_rst | rst_all_gt),
         .gtwiz_reset_tx_pll_and_datapath_in      (1'b0),
         .gtwiz_reset_tx_datapath_in              (1'b0),
         .gtwiz_reset_rx_pll_and_datapath_in      (1'b0),
         .gtwiz_reset_rx_datapath_in              (rst_rx_datapath_gt),
-        .gtwiz_reset_rx_cdr_stable_out           (),
+        .gtwiz_reset_rx_cdr_stable_out           (cdr_stable_gt),
         .gtwiz_reset_tx_done_out                 (rst_tx_done_gt),
         .gtwiz_reset_rx_done_out                 (rst_rx_done_gt),
         .gtwiz_userclk_tx_active_in              (tx_usr_clk_active),
@@ -191,5 +199,9 @@ module rifl_gt_wrapper # (
     assign rx_gt_clk_rst = ~(&rxpmaresetdone_out);
     assign tx_good_tx_synced = rst_tx_done_gt & bypass_tx_done_gt;
     assign rx_good_rx_synced = rst_rx_done_gt & bypass_rx_done_gt & rx_aligned;
+
+//calibration observability
+    assign cal_dbg = {bypass_tx_error_gt, bypass_tx_done_gt, bypass_rx_error_gt, bypass_rx_done_gt};
+    assign cdr_stable_dbg = cdr_stable_gt;
 
 endmodule
