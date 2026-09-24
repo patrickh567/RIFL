@@ -90,7 +90,15 @@ module RIFL #
     output logic [N_CHANNEL-1:0] gb_mm_dbg,
     output logic [31:0] sf_hwm_dbg,    //4 lanes x 8-bit sync-FIFO high watermark
 //GT buffer-bypass calibration observability (coreRev 22): raw levels
-    output logic [4:0] gt_cal_dbg      // {cdr_stable, btx_err, btx_done, brx_err, brx_done}
+    output logic [4:0] gt_cal_dbg,     // {cdr_stable, btx_err, btx_done, brx_err, brx_done}
+//guaranteed-second-calibration enable (coreRev 23 cure; 0 = legacy behavior)
+    input logic gt_cal_retrig_en,
+//bring-up v2 (coreRev 28): enable + per-link controller status
+    input logic gt_bringup_v2_en,
+    output logic [31:0] gt_bringup_status,
+//bring-up v3 (coreRev 30): intermittent-loss trigger enable + second status word
+    input logic gt_bringup_flap_en,
+    output logic [31:0] gt_bringup_status2
 );
     localparam int CRC_WIDTH = 12;
     localparam int CRC_POLY = 12'h02f;
@@ -271,7 +279,13 @@ module RIFL #
         .tx_gt_clk_rst     (tx_gt_clk_rst),
         .rx_gt_clk_rst     (rx_gt_clk_rst),
         .cal_dbg           (gt_cal_dbg[3:0]),
-        .cdr_stable_dbg    (gt_cal_dbg[4])
+        .cdr_stable_dbg    (gt_cal_dbg[4]),
+        .cal_retrig_en     (gt_cal_retrig_en),
+        .rx_up_lanes       (rx_up),
+        .bringup_v2_en     (gt_bringup_v2_en),
+        .bringup_flap_en   (gt_bringup_flap_en),
+        .bringup_status    (gt_bringup_status),
+        .bringup_status2   (gt_bringup_status2)
     );
     
     logic tx_clr_sync;

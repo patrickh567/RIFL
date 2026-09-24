@@ -61,7 +61,17 @@ module rifl_gt_wrapper # (
 //the reset helper's CDR-stability view.  done/error live in the usrclk2 domains
 //(quasi-static levels), cdr_stable on init_clk.  Observe-only.
     output logic [3:0] cal_dbg,       // {btx_err, btx_done, brx_err, brx_done}
-    output logic cdr_stable_dbg
+    output logic cdr_stable_dbg,
+//calibration retrigger enable (CSR; 0 = legacy behavior, helper start stays tied off)
+    input logic cal_retrig_en,
+//bring-up v2 (coreRev 28): autonomous receive bring-up keyed on the master lane's
+//up-filter (proof the partner transmits) -> link-wide rx datapath reset -> held
+//alignment -> check.  Inert when bringup_v2_en=0 (legacy retry stays in charge).
+    input logic [N_CHANNEL-1:0] rx_up_lanes,   // per-lane rx_up (tx_frame domain levels)
+    input logic bringup_v2_en,                 // CSR level (init_clk)
+    input logic bringup_flap_en,               // CSR level (init_clk): arm the intermittent-loss trigger (coreRev 30)
+    output logic [31:0] bringup_status,        // init_clk
+    output logic [31:0] bringup_status2        // init_clk: {flap_trig[7:0], loss_trig[7:0], and_falls[15:0]}
 );
 //clks
     localparam int MASTER_CHAN_IDX = N_CHANNEL == 1 ? 0 : N_CHANNEL/2-1;
@@ -84,6 +94,7 @@ module rifl_gt_wrapper # (
     logic bypass_tx_error_gt;
     logic bypass_rx_error_gt;
     logic cdr_stable_gt;
+    logic cal_start_user;
     logic [N_CHANNEL-1:0] txpmaresetdone_out;
     logic [N_CHANNEL-1:0] txprgdivresetdone_out;
     logic [N_CHANNEL-1:0] rxpmaresetdone_out;
@@ -119,14 +130,18 @@ module rifl_gt_wrapper # (
         .rst_out(rst_all_gt)
     );
 
+    logic rst_rx_datapath_legacy;
     datapath_reset # (
         .COUNTER_WIDTH(23)
     ) rx_datapath_reset_inst (
         .clk(init_clk),
         .rst(gt_init_rst),
         .channel_good(rx_good_init_synced),
-        .rst_out(rst_rx_datapath_gt)
+        .rst_out(rst_rx_datapath_legacy)
     );
+    //bring-up v2 supersedes the legacy 42 ms retry when enabled (both are init_clk)
+    logic bringup_rx_dp_reset, bringup_helper_hold, helper_hold_rxsync;
+    assign rst_rx_datapath_gt = bringup_v2_en ? bringup_rx_dp_reset : rst_rx_datapath_legacy;
 
 //gt_core
     <=: $gt_module_name :> rifl_gt_core_inst (
@@ -146,7 +161,7 @@ module rifl_gt_wrapper # (
         .gtwiz_buffbypass_tx_done_out            (bypass_tx_done_gt),
         .gtwiz_buffbypass_tx_error_out           (bypass_tx_error_gt),
         .gtwiz_buffbypass_rx_reset_in            (bypass_rx_reset_gt),
-        .gtwiz_buffbypass_rx_start_user_in       (1'b0),
+        .gtwiz_buffbypass_rx_start_user_in       (cal_start_rxsync),
         .gtwiz_buffbypass_rx_done_out            (bypass_rx_done_gt),
         .gtwiz_buffbypass_rx_error_out           (bypass_rx_error_gt),
         .gtwiz_reset_clk_freerun_in              (init_clk),
@@ -194,7 +209,7 @@ module rifl_gt_wrapper # (
 
 //control
     assign bypass_tx_reset_gt = ~tx_usr_clk_active;
-    assign bypass_rx_reset_gt = ~(&rx_usr_clk_active) | ~bypass_tx_done_gt;
+    assign bypass_rx_reset_gt = ~(&rx_usr_clk_active) | ~bypass_tx_done_gt | helper_hold_rxsync;
     assign tx_gt_clk_rst = ~(&txpmaresetdone_out && &txprgdivresetdone_out);
     assign rx_gt_clk_rst = ~(&rxpmaresetdone_out);
     assign tx_good_tx_synced = rst_tx_done_gt & bypass_tx_done_gt;
@@ -203,5 +218,99 @@ module rifl_gt_wrapper # (
 //calibration observability
     assign cal_dbg = {bypass_tx_error_gt, bypass_tx_done_gt, bypass_rx_error_gt, bypass_rx_done_gt};
     assign cdr_stable_dbg = cdr_stable_gt;
+
+//calibration retrigger (the 9.1 cure): guarantees the protective second
+//calibration run on every epoch and bounds retries for stuck draws.
+//Inert when cal_retrig_en=0 (start held low = the legacy tie-off).
+//Both clock crossings use the house sync cell so the IP's existing
+//first-stage false-path constraints cover them (no new constraints):
+//  done  : rxusrclk2 -> init_clk (level)
+//  start : init_clk -> rxusrclk2 (64-cycle level; helper samples in its
+//          own domain and its round trip far exceeds the level, so one
+//          level = at most one run)
+    logic cal_done_init;
+    logic cal_start_rxsync;
+    sync_signle_bit sync_cal_done (
+        .clk_in  (rxusrclk2),
+        .clk_out (init_clk),
+        .rst     (gt_init_rst),
+        .din     (bypass_rx_done_gt),
+        .dout    (cal_done_init)
+    );
+    //rst deliberately tied off: the destination flops live in the recovered-clock
+    //domain, so an init-domain reset would put its release on an impossible
+    //cross-domain CLR path.  Unreset is safe here: the chain self-flushes in two
+    //destination clocks, any stale level lands while the buffbypass helper is
+    //still held in its own reset, and the retrigger FSM is edge-armed.
+    sync_signle_bit sync_cal_start (
+        .clk_in  (init_clk),
+        .clk_out (rxusrclk2),
+        .rst     (1'b0),
+        .din     (cal_start_user),
+        .dout    (cal_start_rxsync)
+    );
+    //interlock for manual CSR use (every sweep mode already clears bit 3 when it sets
+    //bit 8): while the bring-up controller is enabled it guarantees its own alignment
+    //run per reset, and the retrigger's up-to-six re-runs would each drop all four up
+    //flags into the controller's intermittent-loss counter and could land inside its
+    //stability window
+    rifl_cal_retrig u_cal_retrig (
+        .clk         (init_clk),
+        .rst         (gt_init_rst),
+        .en          (cal_retrig_en & ~bringup_v2_en),
+        .cal_done_i  (cal_done_init),
+        .link_good_i (rx_good_init_synced),
+        .start_o     (cal_start_user)
+    );
+
+//bring-up v2 controller (init_clk).  Inputs are levels synchronised here with the
+//house sync cell (first-stage flops covered by the IP's existing false paths):
+//  rst_rx_done : rxusrclk2 -> init_clk
+//  rx_up_lanes : tx_frame  -> init_clk (N_CHANNEL bits)
+//  cal_done    : reuses cal_done_init above
+//Outputs: rx datapath reset pulse (init_clk, same domain as the wizard's
+//free-running reset input); helper hold level -> rxusrclk2 (unreset sync, same
+//reasoning as sync_cal_start: an init-domain CLR on rxusrclk2 flops is an
+//impossible cross-domain path; a stale level is harmless because the helper is
+//held anyway while the clocks are inactive).
+    logic rst_rx_done_init;
+    logic [N_CHANNEL-1:0] rx_up_init;
+    sync_signle_bit sync_rstdone_init (
+        .clk_in  (rxusrclk2),
+        .clk_out (init_clk),
+        .rst     (gt_init_rst),
+        .din     (rst_rx_done_gt),
+        .dout    (rst_rx_done_init)
+    );
+    sync_signle_bit #(.SIZE(N_CHANNEL)) sync_rxup_init (
+        .clk_in  (1'b0),
+        .clk_out (init_clk),
+        .rst     (gt_init_rst),
+        .din     (rx_up_lanes),
+        .dout    (rx_up_init)
+    );
+    sync_signle_bit sync_helper_hold (
+        .clk_in  (init_clk),
+        .clk_out (rxusrclk2),
+        .rst     (1'b0),
+        .din     (bringup_v2_en & bringup_helper_hold),
+        .dout    (helper_hold_rxsync)
+    );
+    rifl_bringup_ctrl #(
+        .N_LANE     (N_CHANNEL),
+        .MASTER_IDX (MASTER_CHAN_IDX)
+    ) u_bringup_ctrl (
+        .clk           (init_clk),
+        .rst           (gt_init_rst),
+        .en            (bringup_v2_en),
+        .flap_en       (bringup_flap_en),
+        .rst_rx_done_i (rst_rx_done_init),
+        .cal_done_i    (cal_done_init),
+        .up_i          (rx_up_init),
+        .rx_dp_reset_o (bringup_rx_dp_reset),
+        .helper_hold_o (bringup_helper_hold),
+        .status_o      (bringup_status),
+        .status2_o     (bringup_status2)
+    );
 
 endmodule
