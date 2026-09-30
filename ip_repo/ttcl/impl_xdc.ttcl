@@ -53,24 +53,35 @@ set_max_delay -from [filter [all_fanout -from $rx_gt_clk_src -flat -endpoints_on
 
 <: if {$FRAME_CLK_RATIO != 1} { :>
 # ---------------------------------------------------------------------------
-# Targeted multicycles, tx_gt_clk <-> tx_frame_clk (replaces the former blanket
-# domain-pair constraints).  Every relaxed path is one whose producer updates,
-# or whose consumer captures, only at a clock-counter-gated tick once per
-# FRAME_CLK_RATIO fast cycles -- the same -start/-end edge accounting the
-# blanket used, now scoped to the registers where that claim is true.
-# Everything else between the domains (counter phase hops, event-capture
+# Targeted multicycles, tx_gt_clk <-> tx_frame_clk.  Every relaxed path is one
+# whose producer updates, or whose consumer captures, only at a
+# frame_clk_cnt-gated tick.  The edge numbers are DERIVED from clock_counter.sv
+# (2026-09-28): the slow_flag -> fast_flag[0] hop is default-timed, so the
+# first fast edge to see the toggle is one period after the frame edge; with
+# the counter reset tapped from stages [RATIO/2-1]^[RATIO/2-2], cnt==0 occupies
+# fast cycle [E(RATIO/2), E(RATIO/2+1)) counted from the frame edge E0.  Hence:
+#   cnt==0-gated CAPTURES (frame->gt, tx gearbox load) happen RATIO/2+1 fast
+#     periods after the launching frame edge   -> -setup -end RATIO/2+1
+#   cnt==RATIO-1-gated LAUNCHES (gt->frame, rx gearbox out) happen RATIO/2 fast
+#     periods before the capturing frame edge  -> -setup -start RATIO/2
+# Hold is written one less than setup (keeps the tool's same-edge hold check).
+# THESE NUMBERS ASSUME the counter hop (*clock_counter/slow_flag_reg -> fast_flag*)
+# keeps DEFAULT single-cycle timing.  Never false_path it or put a datapath_only
+# max_delay on it: that removes the hold check that fixes the counter phase.
+# script/post_route_counter_guard.tcl verifies this after route.
+# Everything else between the domains (the counter hop itself, event-capture
 # samplers, debug monitors) falls to default single-cycle timing on purpose.
 # ---------------------------------------------------------------------------
-# gt->frame: gearbox output registers, held FRAME_CLK_RATIO fast cycles per beat
+# gt->frame: gearbox output registers, launched at cnt==RATIO-1 (RATIO/2 fast periods before the frame edge)
 set gb_out [get_pins -hier -filter {NAME =~ *u_rx_dwidth_conv/dwidth_conv_out_*_reg*/C}]
 if {[llength $gb_out] == 0} { send_msg_id RIFL_XDC-1 ERROR "targeted MCP: rx gearbox output regs matched nothing" }
-set_multicycle_path -setup -start <=: $FRAME_CLK_RATIO :> -from $gb_out -to $tx_frame_clk
-set_multicycle_path -hold  -start <=: [expr $FRAME_CLK_RATIO-1] :> -from $gb_out -to $tx_frame_clk
-# frame->gt: tx gearbox capture registers, frame_clk_cnt-gated loads
+set_multicycle_path -setup -start <=: [expr {$FRAME_CLK_RATIO >= 4 ? $FRAME_CLK_RATIO/2 : $FRAME_CLK_RATIO}] :> -from $gb_out -to $tx_frame_clk
+set_multicycle_path -hold  -start <=: [expr {$FRAME_CLK_RATIO >= 4 ? $FRAME_CLK_RATIO/2-1 : $FRAME_CLK_RATIO-1}] :> -from $gb_out -to $tx_frame_clk
+# frame->gt: tx gearbox capture registers, cnt==0-gated loads (RATIO/2+1 fast periods after the frame edge)
 set txgb_cap [get_pins -hier -filter {NAME =~ *u_tx_dwidth_conv/*_reg*/D}]
 if {[llength $txgb_cap] == 0} { send_msg_id RIFL_XDC-2 ERROR "targeted MCP: tx gearbox capture regs matched nothing" }
-set_multicycle_path -setup -end <=: $FRAME_CLK_RATIO :> -from $tx_frame_clk -to $txgb_cap
-set_multicycle_path -hold  -end <=: [expr $FRAME_CLK_RATIO-1] :> -from $tx_frame_clk -to $txgb_cap
+set_multicycle_path -setup -end <=: [expr {$FRAME_CLK_RATIO >= 4 ? $FRAME_CLK_RATIO/2+1 : $FRAME_CLK_RATIO}] :> -from $tx_frame_clk -to $txgb_cap
+set_multicycle_path -hold  -end <=: [expr {$FRAME_CLK_RATIO >= 4 ? $FRAME_CLK_RATIO/2 : $FRAME_CLK_RATIO-1}] :> -from $tx_frame_clk -to $txgb_cap
 #vcode_gen
 set_multicycle_path -quiet -setup <=: $FRAME_CLK_RATIO :> -from [get_pins -hier -filter {NAME =~ *u_vcode_gen/crc_previous_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *u_vcode_gen/data_out_reg[*]/D}]
 set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :> -from [get_pins -hier -filter {NAME =~ *u_vcode_gen/crc_previous_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *u_vcode_gen/data_out_reg[*]/D}]
@@ -85,15 +96,26 @@ set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :>  -to [get_pins
 <: } :>
 <: if {$USER_CLK_RATIO != 1} { :>
 # ---------------------------------------------------------------------------
-# Targeted multicycles, usr_clk <-> tx_frame_clk (replaces the former blanket).
-# usr->frame: temporal-split buffer outputs and the merge's ready backflow --
-# both update once per USER_CLK_RATIO fast cycles at a usr_clk_cnt-gated tick.
-# frame->usr: the merge buffers' counter-gated capture registers (data loads
-# AND their control/CE cones: flow-control levels landing on gated CEs are
-# consumed only at those ticks, so destination scoping makes the claim true).
-# The clock_counter slow_flag->fast_flag phase hops, the slip-monitor input
-# samplers, and the event-capture samplers intentionally take DEFAULT
-# single-cycle timing: their semantics are per-cycle capture.
+# Targeted multicycles, usr_clk <-> tx_frame_clk.  Same derivation as the
+# gt<->frame block above, from usr_clock_counter (see clock_counter.sv, PHASE):
+#   slow2fast_buffer s_axis_tready (usr->frame) is launched at cnt==RATIO-1,
+#     RATIO/2 fast periods before the capturing frame edge -> -setup -start RATIO/2
+#   slow2fast_buffer captures (frame->usr, data loads AND their CE cones) are
+#     cnt==0-gated, RATIO/2+1 fast periods after the launching frame edge
+#                                                        -> -setup -end RATIO/2+1
+#   fast2slow_buffer (the transmit split) samples at cnt==RATIO/2-1, which is
+#     the cycle that ENDS on the frame edge: its m_axis load stays coincident
+#     with the frame-domain consumer's edge (it must: the load tests the same
+#     accept level the consumer tests, see fast2slow_buffer.sv).  So its outputs
+#     (usr->frame) and its CE-cone captures (frame->usr) keep the full-period
+#     form with the same-edge hold check: -start RATIO / -end RATIO, hold RATIO-1.
+# Hold is written one less than setup (keeps the tool's same-edge hold check).
+# For RATIO < 4 clock_counter keeps the old tap, so every value falls back to
+# the old full-period form.
+# These numbers ASSUME the usr_clock_counter slow_flag -> fast_flag[0] hop keeps
+# DEFAULT single-cycle timing (never false_path / datapath_only it); the event-
+# capture samplers also take default timing on purpose.  (The slip monitor that
+# sampled the FIFO output every user cycle was removed 2026-09-28.)
 # ---------------------------------------------------------------------------
 set split_out [get_pins -hier -filter {NAME =~ *u_fast2slow_buffer/m_axis*_reg*/C}]
 if {[llength $split_out] == 0} { send_msg_id RIFL_XDC-3 ERROR "targeted MCP: tx split output regs matched nothing" }
@@ -101,13 +123,13 @@ set_multicycle_path -setup -start <=: $USER_CLK_RATIO :> -from $split_out -to $t
 set_multicycle_path -hold  -start <=: [expr $USER_CLK_RATIO-1] :> -from $split_out -to $tx_frame_clk
 set merge_rdy [get_pins -hier -filter {NAME =~ *u_slow2fast_buffer/s_axis_tready_reg/C}]
 if {[llength $merge_rdy] == 0} { send_msg_id RIFL_XDC-4 ERROR "targeted MCP: merge ready regs matched nothing" }
-set_multicycle_path -setup -start <=: $USER_CLK_RATIO :> -from $merge_rdy -to $tx_frame_clk
-set_multicycle_path -hold  -start <=: [expr $USER_CLK_RATIO-1] :> -from $merge_rdy -to $tx_frame_clk
+set_multicycle_path -setup -start <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATIO/2 : $USER_CLK_RATIO}] :> -from $merge_rdy -to $tx_frame_clk
+set_multicycle_path -hold  -start <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATIO/2-1 : $USER_CLK_RATIO-1}] :> -from $merge_rdy -to $tx_frame_clk
 set merge_cap [get_pins -hier -filter {NAME =~ *u_slow2fast_buffer/int_t*_reg*/D || NAME =~ *u_slow2fast_buffer/int_t*_reg*/CE || NAME =~ *u_slow2fast_buffer/m_axis*_reg*/D || NAME =~ *u_slow2fast_buffer/m_axis*_reg*/CE || NAME =~ *u_slow2fast_buffer/wr_flag_reg/D || NAME =~ *u_slow2fast_buffer/wr_flag_reg/CE}]
 if {[llength $merge_cap] == 0} { send_msg_id RIFL_XDC-5 ERROR "targeted MCP: merge capture regs matched nothing" }
-set_multicycle_path -setup -end <=: $USER_CLK_RATIO :> -from $tx_frame_clk -to $merge_cap
-set_multicycle_path -hold  -end <=: [expr $USER_CLK_RATIO-1] :> -from $tx_frame_clk -to $merge_cap
-set split_cap [get_pins -hier -filter {NAME =~ *u_fast2slow_buffer/m_axis*_reg*/D || NAME =~ *u_fast2slow_buffer/m_axis*_reg*/CE || NAME =~ *u_fast2slow_buffer/s_axis_tready_reg/D || NAME =~ *u_fast2slow_buffer/s_axis_tready_reg/CE}]
+set_multicycle_path -setup -end <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATIO/2+1 : $USER_CLK_RATIO}] :> -from $tx_frame_clk -to $merge_cap
+set_multicycle_path -hold  -end <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATIO/2 : $USER_CLK_RATIO-1}] :> -from $tx_frame_clk -to $merge_cap
+set split_cap [get_pins -hier -filter {NAME =~ *u_fast2slow_buffer/m_axis*_reg*/D || NAME =~ *u_fast2slow_buffer/m_axis*_reg*/CE}]
 if {[llength $split_cap] == 0} { send_msg_id RIFL_XDC-6 ERROR "targeted MCP: split capture regs matched nothing" }
 set_multicycle_path -setup -end <=: $USER_CLK_RATIO :> -from $tx_frame_clk -to $split_cap
 set_multicycle_path -hold  -end <=: [expr $USER_CLK_RATIO-1] :> -from $tx_frame_clk -to $split_cap

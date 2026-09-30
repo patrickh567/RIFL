@@ -30,7 +30,17 @@ module fast2slow_buffer # (
     output logic m_axis_tvalid,
     input logic m_axis_tready
 );
-    localparam bit [$clog2(RATIO)-1:0] SAMPLE_EDGE_IDX = RATIO - 1;
+    // 2026-09-28: clock_counter now resets from stages [RATIO/2-1]^[RATIO/2-2], so cnt==RATIO-1 falls
+    // two fast periods AFTER the frame edge instead of on it.  This buffer's m_axis load must stay ON
+    // the frame edge: its load condition tests m_axis_tready, the frame-domain consumer's accept level,
+    // and the consumer tests the same level at its own frame edge; a load two periods later tests the
+    // level that governs the NEXT frame edge, and the "~m_axis_tvalid" term then installs a beat that is
+    // offered once with accept low and overwritten -> user beats lost (audit 2026-09-28, D2).  With the
+    // new counter, cnt==RATIO/2-1 is the cycle that ENDS on the frame edge, so sampling there keeps the
+    // load coincident with the consumer's edge.  For RATIO < 4 the counter keeps the old tap, so the old
+    // index stays.  The XDC for this buffer (RIFL_XDC-3 outputs, RIFL_XDC-6 captures) is therefore the
+    // full-period form with the same-edge hold check, exactly as before.
+    localparam bit [$clog2(RATIO)-1:0] SAMPLE_EDGE_IDX = (RATIO >= 4) ? RATIO/2 - 1 : RATIO - 1;
 
     logic [DWIDTH-1:0] int_tdata;
     logic [DWIDTH/8-1:0] int_tkeep;

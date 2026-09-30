@@ -542,21 +542,14 @@ module RIFL #
     end
 
     if (N_BOUNDING_GRP != 1) begin
-        //merge-input cadence monitors: one per bonding group, watching the same
-        //stream/phase-counter pair the merge itself consumes
-        for (genvar g = 0; g < N_BOUNDING_GRP; g++) begin: g_slipmon
-            rifl_slip_mon #(
-                .DWIDTH    (SPATIAL_CB_WIDTH),
-                .CNT_WIDTH (USER_CNT_WIDTH)
-            ) u_slip_mon (
-                .clk      (usr_clk),
-                .rst      (tx_frame_rst|tx_poweron_rst),
-                .clk_cnt  (usr_clk_cnt),
-                .tdata_i  (rifl_core_rx_tdata[g]),
-                .tvalid_i (rifl_core_rx_tvalid[g]),
-                .slip_o   (merge_slip_dbg[g])
-            );
-        end
+        //The merge-input cadence monitors (rifl_slip_mon, one per bonding group) were removed
+        //2026-09-28: they sampled the frame-clock receive FIFO's output into usr_clk registers
+        //on every user cycle at default single-cycle timing (2.56 ns), on the same pointer->
+        //multiplexer paths that the merge now captures three periods after the frame edge;
+        //with the merge phase fixed by construction (clock_counter.sv PHASE) the instrument has
+        //no remaining purpose and its samplers were the worst-slack endpoints of the rev31
+        //build.  The status port stays, tied low, so the register map is unchanged.
+        assign merge_slip_dbg = '0;
         rx_temporal_cb #(
             .DWIDTH (SPATIAL_CB_WIDTH),
             .RATIO  (N_BOUNDING_GRP)
