@@ -31,6 +31,8 @@ module rifl_rx #
     input logic rst,
     input logic tx_frame_rst,
     input logic rx_frame_rst,
+    input logic tx_gt_rst,
+    input logic rx_gt_rst,
     input logic [CNT_WIDTH-1:0] clk_cnt,
     input logic [GT_WIDTH-1:0] gt_rx_data,
 //user data interface (packed)
@@ -118,7 +120,7 @@ module rifl_rx #
         .DWIDTH        (GT_WIDTH),
         .FRAME_WIDTH   (FRAME_WIDTH)
     ) u_rx_aligner(
-        .rst                 (rx_frame_rst),
+        .rst                 (rx_gt_rst),
         .clk                 (rx_gt_clk),
         .rxdata_unaligned_in (gt_rx_data),
         .rxdata_aligned_out  (gt_rx_data_aligned),
@@ -135,7 +137,7 @@ module rifl_rx #
         .FRAME_ID_WIDTH  (FRAME_ID_WIDTH)
     ) u_vcode_val(
         .clk          (rx_gt_clk),
-        .rst          (rx_frame_rst),
+        .rst          (rx_gt_rst),
         .sof          (sof_aligner),
         .rx_up        (rx_up_rx),
         .data_in      (gt_rx_data_aligned),
@@ -161,7 +163,7 @@ module rifl_rx #
 
     rx_controller u_rx_controller(
         .clk         (rx_gt_clk),
-        .rst         (rx_frame_rst),
+        .rst         (rx_gt_rst),
         .sof         (sof_descrambler),
         .rx_aligned  (rx_aligned_rx),
         .code        (descrambled_data[GT_WIDTH-1-:18]),
@@ -176,7 +178,8 @@ module rifl_rx #
         .DWIDTH (GT_WIDTH+2),
         .DEPTH  (32)
     ) u_rifl_axis_async_fifo(
-        //rx_frame_rst, NOT raw rst (2026-08 bring-up wedge fix): the XPM fifo's reset
+        //rx_gt_rst (2026-09-30: the receive frame reset re-synchronized on rx_gt_clk itself, so the
+        //release is synchronous to the write clock the XPM macro requires), NOT raw rst (2026-08 bring-up wedge fix): the XPM fifo's reset
         //FSM requires its clocks stable while rst sequences, but raw rst deasserts long
         //before the recovered rx clock exists/stabilizes at CDR lock -- ~61% of resets
         //left one lane's fifo reset-wedged (rd_rst_busy stuck -> lane dead -> merge
@@ -184,7 +187,7 @@ module rifl_rx #
         //frames).  rx_frame_rst is the same rst, re-synced on the RECOVERED frame
         //clock (releases only after that domain is alive) -- the reset every sibling
         //block in this front end already uses.
-        .rst           (rx_frame_rst),
+        .rst           (rx_gt_rst),
         .s_axis_aclk   (rx_gt_clk),
         .m_axis_aclk   (tx_gt_clk),
         .s_axis_tdata  ({crc_good,sof_descrambler,descrambled_data}),
@@ -202,7 +205,7 @@ module rifl_rx #
 //other rx-side event flag.  Episode counting happens in the harness capture.
     logic [31:0] drop_stretch = '0;
     always_ff @(posedge rx_gt_clk) begin
-        if (rx_frame_rst)
+        if (rx_gt_rst)
             drop_stretch <= '0;
         else
             drop_stretch <= {drop_stretch[30:0], isdata & ~afifo_tready};
@@ -220,7 +223,7 @@ module rifl_rx #
     // fixed-rate comp insertion this should never fire; it remains the software
     // acceptance indicator.  Cleared on rx link reset.
     always_ff @(posedge rx_gt_clk) begin
-        if (rx_frame_rst)
+        if (rx_gt_rst)
             afifo_overflow <= 1'b0;
         else if (isdata & ~afifo_tready)
             afifo_overflow <= 1'b1;
@@ -242,7 +245,7 @@ module rifl_rx #
     // replays, and the checker's own frame-id rollback/resync takes over (replayed
     // frames mismatch the expected id exactly as after a CRC-bad frame).
     always_ff @(posedge rx_gt_clk) begin
-        if (rx_frame_rst)
+        if (rx_gt_rst)
             ovf_err_hold <= '0;
         else if ((isdata & ~afifo_tready) | (afifo_ptr_err_sync & ~afifo_ptr_err_sync_d))
             ovf_err_hold <= '1;
@@ -250,7 +253,7 @@ module rifl_rx #
             ovf_err_hold <= ovf_err_hold - 1'b1;
     end
     always_ff @(posedge rx_gt_clk) begin
-        if (rx_frame_rst)
+        if (rx_gt_rst)
             rx_error_rx <= 1'b0;
         else
             rx_error_rx <= rx_error_vcode | (|ovf_err_hold);
@@ -263,7 +266,7 @@ module rifl_rx #
     ) u_remote_fc_detector(
     	.tx_gt_clk    (tx_gt_clk),
         .tx_frame_clk (tx_frame_clk),
-        .rst          (tx_frame_rst),
+        .rst          (tx_gt_rst),
         .din          (dwidth_conv_in[GT_WIDTH-1:0]),
         .data_sof     (dwidth_conv_in[GT_WIDTH]),
         .crc_good     (dwidth_conv_in[GT_WIDTH+1]),
@@ -279,7 +282,7 @@ module rifl_rx #
     ) u_rx_dwidth_conv(
         .*,
         .clk      (tx_gt_clk),
-        .rst      (tx_frame_rst),
+        .rst      (tx_gt_rst),
         .din      (dwidth_conv_in[GT_WIDTH-1:0]),
         .data_sof (dwidth_conv_in[GT_WIDTH]),
         .crc_good (dwidth_conv_in[GT_WIDTH+1]),
@@ -314,7 +317,7 @@ module rifl_rx #
         .CNT_WIDTH (CNT_WIDTH)
     ) u_gb_shadow (
         .clk        (tx_gt_clk),
-        .rst        (tx_frame_rst),
+        .rst        (tx_gt_rst),
         .clk_cnt    (clk_cnt),
         .din        (dwidth_conv_in[GT_WIDTH-1:0]),
         .data_sof   (dwidth_conv_in[GT_WIDTH]),
@@ -329,7 +332,7 @@ module rifl_rx #
     //stretch so the level survives the hop to the capture domain, sync like siblings
     logic [7:0] gb_mm_stretch = '0;
     always_ff @(posedge tx_gt_clk) begin
-        if (tx_frame_rst)
+        if (tx_gt_rst)
             gb_mm_stretch <= '0;
         else
             gb_mm_stretch <= {gb_mm_stretch[6:0], gb_mm_pulse};

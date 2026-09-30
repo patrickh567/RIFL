@@ -157,6 +157,17 @@ module RIFL #
     //tx
     //rst
     logic tx_poweron_rst = 1'b1;
+    //Per-clock-domain synchronized resets (2026-09-30).  The frame-clock-synchronized resets used to be
+    //consumed directly, as synchronous resets, by modules running on the divide-by-one clocks (usr_clk,
+    //tx_gt_clk, rx_gt_clk) under a false path, which left the release untimed across related clocks
+    //(up to 8.8 ns of routed spread across 64568 endpoints on the rev33 image).  Each divide-by-one
+    //domain now has its own synchronizer: asserted asynchronously together with the frame-domain reset,
+    //released synchronously on its own clock, so every register of a domain leaves reset on one edge and
+    //the paths from the synchronizer output to the registers it resets are ordinary timed single-cycle
+    //paths.  The XPM macro carries its own constraint for the asynchronous assert path.
+    logic tx_usr_rst;
+    logic tx_gt_rst;
+    logic rx_gt_rst;
     //status
     logic [2:0] tx_state[N_CHANNEL-1:0];
     logic [2:0] tx_state_core[N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];
@@ -217,6 +228,24 @@ module RIFL #
 
     genvar i,j;
     rifl_rst_gen u_rifl_rst_gen(.*);
+    xpm_cdc_async_rst #(
+        .DEST_SYNC_FF    (4),
+        .INIT_SYNC_FF    (0),
+        .RST_ACTIVE_HIGH (1)
+    ) u_sync_tx_gt_rst (
+        .src_arst  (tx_frame_rst|tx_poweron_rst),
+        .dest_clk  (tx_gt_clk),
+        .dest_arst (tx_gt_rst)
+    );
+    xpm_cdc_async_rst #(
+        .DEST_SYNC_FF    (4),
+        .INIT_SYNC_FF    (0),
+        .RST_ACTIVE_HIGH (1)
+    ) u_sync_rx_gt_rst (
+        .src_arst  (rx_frame_rst),
+        .dest_clk  (rx_gt_clk),
+        .dest_arst (rx_gt_rst)
+    );
     clock_compensate u_clock_compensate(.*);
 
 //external clock buffer
@@ -337,10 +366,21 @@ module RIFL #
             .clk_fast (usr_clk),
             .cnt      (usr_clk_cnt)
         );
+        xpm_cdc_async_rst #(
+            .DEST_SYNC_FF    (4),
+            .INIT_SYNC_FF    (0),
+            .RST_ACTIVE_HIGH (1)
+        ) u_sync_tx_usr_rst (
+            .src_arst  (tx_frame_rst|tx_poweron_rst),
+            .dest_clk  (usr_clk),
+            .dest_arst (tx_usr_rst)
+        );
     end
     else begin
         assign usr_clk = tx_frame_clk;
         assign usr_clk_cnt = 1'b0;
+        //usr_clk IS the frame clock here, so the frame-domain reset is already synchronous to it
+        assign tx_usr_rst = tx_frame_rst|tx_poweron_rst;
     end
 
     if (FRAME_RATIO != 1) begin
@@ -361,7 +401,7 @@ module RIFL #
         .DWIDTH_OUT  (SPATIAL_CB_WIDTH)
     ) u_tx_axis_conv(
         .clk           (usr_clk),
-        .rst           (tx_frame_rst|tx_poweron_rst),
+        .rst           (tx_usr_rst),
         .s_axis_tdata  (s_axis_tdata),
         .s_axis_tkeep  (s_axis_tkeep),
         .s_axis_tlast  (s_axis_tlast),
@@ -380,7 +420,7 @@ module RIFL #
             .RATIO  (N_BOUNDING_GRP)
         ) u_tx_temporal_cb(
             .clk           (usr_clk),
-            .rst           (tx_frame_rst|tx_poweron_rst),
+            .rst           (tx_usr_rst),
             .clk_cnt       (usr_clk_cnt),
             .s_axis_tdata  (tx_narrow_tdata),
             .s_axis_tkeep  (tx_narrow_tkeep),
@@ -413,7 +453,7 @@ module RIFL #
 
     rifl_prbs_tap u_tap1 (
         .clk        (usr_clk),
-        .rst        (tx_frame_rst|tx_poweron_rst),
+        .rst        (tx_usr_rst),
         .tdata_i    (tx_narrow_tdata),
         .tkeep_i    (tx_narrow_tkeep),
         .tlast_i    (tx_narrow_tlast),
@@ -433,7 +473,7 @@ module RIFL #
         .REGROUP (1'b0)
     ) u_tap4 (
         .clk        (usr_clk),
-        .rst        (tx_frame_rst|tx_poweron_rst),
+        .rst        (tx_usr_rst),
         .tdata_i    (m_axis_tdata),
         .tkeep_i    (m_axis_tkeep),
         .tlast_i    (m_axis_tlast),
@@ -445,7 +485,7 @@ module RIFL #
 
     rifl_prbs_tap u_tap3 (
         .clk        (usr_clk),
-        .rst        (tx_frame_rst|tx_poweron_rst),
+        .rst        (tx_usr_rst),
         .tdata_i    (rx_narrow_tdata),
         .tkeep_i    (rx_narrow_tkeep),
         .tlast_i    (rx_narrow_tlast),
@@ -507,6 +547,8 @@ module RIFL #
             .rst                   (rst                   ),
             .tx_frame_rst          (tx_frame_rst|tx_poweron_rst),
             .rx_frame_rst          (rx_frame_rst          ),
+            .tx_gt_rst             (tx_gt_rst             ),
+            .rx_gt_rst             (rx_gt_rst             ),
             .rifl_core_tx_tdata    (rifl_core_tx_tdata[i] ),
             .rifl_core_tx_tkeep    (rifl_core_tx_tkeep[i] ),
             .rifl_core_tx_tlast    (rifl_core_tx_tlast[i] ),
@@ -555,7 +597,7 @@ module RIFL #
             .RATIO  (N_BOUNDING_GRP)
         ) u_rx_temporal_cb(
             .clk           (usr_clk),
-            .rst           (tx_frame_rst|tx_poweron_rst),
+            .rst           (tx_usr_rst),
             .clk_cnt       (usr_clk_cnt),
             .s_axis_tdata  (rifl_core_rx_tdata),
             .s_axis_tkeep  (rifl_core_rx_tkeep),
@@ -583,7 +625,7 @@ module RIFL #
         .DWIDTH_OUT  (USER_WIDTH)
     ) u_rx_axis_conv(
         .clk           (usr_clk),
-        .rst           (tx_frame_rst|tx_poweron_rst),
+        .rst           (tx_usr_rst),
         .s_axis_tdata  (rx_narrow_tdata),
         .s_axis_tkeep  (rx_narrow_tkeep),
         .s_axis_tlast  (rx_narrow_tlast),

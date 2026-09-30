@@ -39,90 +39,28 @@ set usr_clk [get_clocks -quiet -of $usr_clk_src]
 <: } :>
 set frame_period [get_property -quiet -min PERIOD $tx_frame_clk]
 set gt_period [get_property -quiet -min PERIOD $tx_gt_clk]
-set_false_path -through [get_ports rst] -quiet
-set_false_path -through [get_ports gt_rst] -quiet
-set_false_path -to [get_cells -hier d_meta_reg[0][*]] -quiet
-set_false_path -to [get_cells -hier rst_meta_reg[*]] -quiet
-set_false_path -from [get_pins -hier -filter {NAME =~ *u_sync_tx_frame/rst_meta_reg[3]/C}] -quiet
-set_false_path -from [get_pins -hier -filter {NAME =~ *u_sync_rx_frame/rst_meta_reg[3]/C}] -quiet
-set_false_path -from [get_pins -hier -filter {NAME =~ *u_tx_clock_buffer/usrclk_active_sync_reg/C}] -quiet
-set_false_path -from [get_pins -hier -filter {NAME =~ *u_rx_clock_buffer/usrclk_active_sync_reg/C}] -quiet
-set_false_path -from [get_pins -hier tx_poweron_rst_reg/C] -quiet
-
-set_max_delay -from [filter [all_fanout -from $rx_gt_clk_src -flat -endpoints_only] {IS_LEAF}] -through [get_pins -of_obj [get_cells -hier * -filter {NAME=~*u_simple_dp_ram/mem_int_reg*}] -filter {DIRECTION==OUT}] $gt_period -datapath_only
 
 <: if {$FRAME_CLK_RATIO != 1} { :>
-# ---------------------------------------------------------------------------
-# Targeted multicycles (values derived from the clock_counter tap, see impl_xdc.ttcl / clock_counter.sv PHASE; 2026-09-28), tx_gt_clk <-> tx_frame_clk (replaces the former blanket
-# domain-pair constraints).  Every relaxed path is one whose producer updates,
-# or whose consumer captures, only at a clock-counter-gated tick once per
-# FRAME_CLK_RATIO fast cycles -- the same -start/-end edge accounting the
-# blanket used, now scoped to the registers where that claim is true.
-# Everything else between the domains (counter phase hops, event-capture
-# samplers, debug monitors) falls to default single-cycle timing on purpose.
-# ---------------------------------------------------------------------------
-# gt->frame: gearbox output registers, held FRAME_CLK_RATIO fast cycles per beat
 set gb_out [get_pins -hier -filter {NAME =~ *u_rx_dwidth_conv/dwidth_conv_out_*_reg*/C}]
-if {[llength $gb_out] == 0} { send_msg_id RIFL_XDC-1 ERROR "targeted MCP: rx gearbox output regs matched nothing" }
-set_multicycle_path -setup -start <=: [expr {$FRAME_CLK_RATIO >= 4 ? $FRAME_CLK_RATIO/2 : $FRAME_CLK_RATIO}] :> -from $gb_out -to $tx_frame_clk
-# frame->gt: tx gearbox capture registers, frame_clk_cnt-gated loads
 set txgb_cap [get_pins -hier -filter {NAME =~ *u_tx_dwidth_conv/*_reg*/D}]
-if {[llength $txgb_cap] == 0} { send_msg_id RIFL_XDC-2 ERROR "targeted MCP: tx gearbox capture regs matched nothing" }
-set_multicycle_path -setup -end <=: [expr {$FRAME_CLK_RATIO >= 4 ? $FRAME_CLK_RATIO/2+1 : $FRAME_CLK_RATIO}] :> -from $tx_frame_clk -to $txgb_cap
-#vcode_gen
-set_multicycle_path -quiet -setup <=: $FRAME_CLK_RATIO :> -from [get_pins -hier -filter {NAME =~ *u_vcode_gen/crc_previous_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *u_vcode_gen/data_out_reg[*]/D}]
-set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :> -from [get_pins -hier -filter {NAME =~ *u_vcode_gen/crc_previous_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *u_vcode_gen/data_out_reg[*]/D}]
-set_multicycle_path -quiet -setup <=: $FRAME_CLK_RATIO :> -from [get_pins -hier -filter {NAME =~ *frame_id_reg[*]/C}]
-set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :> -from [get_pins -hier -filter {NAME =~ *frame_id_reg[*]/C}]
-#vcode_val
-set_multicycle_path -quiet -setup <=: $FRAME_CLK_RATIO :> -from [get_pins -hier -filter {NAME =~ *frame_id_threshold_reg[*]/C}]
-set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :>  -from [get_pins -hier -filter {NAME =~ *frame_id_threshold_reg[*]/C}]
-set_multicycle_path -quiet -setup <=: $FRAME_CLK_RATIO :> -to [get_pins -hier -filter {NAME =~ *rx_error_reg/D}]
-set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :>  -to [get_pins -hier -filter {NAME =~ *rx_error_reg/D}]
 
 <: } :>
 <: if {$USER_CLK_RATIO != 1} { :>
-# ---------------------------------------------------------------------------
-# Targeted multicycles, usr_clk <-> tx_frame_clk (replaces the former blanket).
-# usr->frame: temporal-split buffer outputs and the merge's ready backflow --
-# both update once per USER_CLK_RATIO fast cycles at a usr_clk_cnt-gated tick.
-# frame->usr: the merge buffers' counter-gated capture registers (data loads
-# AND their control/CE cones: flow-control levels landing on gated CEs are
-# consumed only at those ticks, so destination scoping makes the claim true).
-# The clock_counter slow_flag->fast_flag phase hops, the slip-monitor input
-# samplers, and the event-capture samplers intentionally take DEFAULT
-# single-cycle timing: their semantics are per-cycle capture.
-# ---------------------------------------------------------------------------
 set split_out [get_pins -hier -filter {NAME =~ *u_fast2slow_buffer/m_axis*_reg*/C}]
-if {[llength $split_out] == 0} { send_msg_id RIFL_XDC-3 ERROR "targeted MCP: tx split output regs matched nothing" }
-set_multicycle_path -setup -start <=: $USER_CLK_RATIO :> -from $split_out -to $tx_frame_clk
 set merge_rdy [get_pins -hier -filter {NAME =~ *u_slow2fast_buffer/s_axis_tready_reg/C}]
-if {[llength $merge_rdy] == 0} { send_msg_id RIFL_XDC-4 ERROR "targeted MCP: merge ready regs matched nothing" }
-set_multicycle_path -setup -start <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATIO/2 : $USER_CLK_RATIO}] :> -from $merge_rdy -to $tx_frame_clk
 set merge_cap [get_pins -hier -filter {NAME =~ *u_slow2fast_buffer/int_t*_reg*/D || NAME =~ *u_slow2fast_buffer/int_t*_reg*/CE || NAME =~ *u_slow2fast_buffer/m_axis*_reg*/D || NAME =~ *u_slow2fast_buffer/m_axis*_reg*/CE || NAME =~ *u_slow2fast_buffer/wr_flag_reg/D || NAME =~ *u_slow2fast_buffer/wr_flag_reg/CE}]
-if {[llength $merge_cap] == 0} { send_msg_id RIFL_XDC-5 ERROR "targeted MCP: merge capture regs matched nothing" }
-set_multicycle_path -setup -end <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATIO/2+1 : $USER_CLK_RATIO}] :> -from $tx_frame_clk -to $merge_cap
 set split_cap [get_pins -hier -filter {NAME =~ *u_fast2slow_buffer/m_axis*_reg*/D || NAME =~ *u_fast2slow_buffer/m_axis*_reg*/CE || NAME =~ *u_fast2slow_buffer/s_axis_tready_reg/D || NAME =~ *u_fast2slow_buffer/s_axis_tready_reg/CE}]
-if {[llength $split_cap] == 0} { send_msg_id RIFL_XDC-6 ERROR "targeted MCP: split capture regs matched nothing" }
-set_multicycle_path -setup -end <=: $USER_CLK_RATIO :> -from $tx_frame_clk -to $split_cap
 
 <: } :>
-#gray-coded CDC buses: bound the inter-bit arrival skew to < one source clock period so
-#at most one bit is in transition at any destination sampling edge (the gray-coherency
-#requirement).  The blanket false_path on the synchronizer first stages above
-#intentionally leaves per-bit latency unconstrained; bus-skew is an independent check
-#that the false_path does not override.  (Replaces the old compensate-buffer max_delay:
-#fixed-rate comp removed the sync_multi_bit / mbc_int_reg handshake, so those cells no
-#longer exist.)
-#  - clock-compensation telemetry counters (tx/rx frame clk -> init_clk)
-set_bus_skew -quiet -from [get_pins -hier -filter {NAME =~ *tx_cntr/gray_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *sync_tx_cntr/d_meta_reg[0][*]/D}] $frame_period
-set_bus_skew -quiet -from [get_pins -hier -filter {NAME =~ *rx_cntr/gray_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *sync_rx_cntr/d_meta_reg[0][*]/D}] $frame_period
-#  - async-FIFO gray read/write pointers (both directions, ~390MHz GT clocks)
-set_bus_skew -quiet -from [get_pins -hier -filter {NAME =~ *u_async_wr_ctrl/u_graycntr/gray_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *u_sync_signle_bit1/d_meta_reg[0][*]/D}] $gt_period
-set_bus_skew -quiet -from [get_pins -hier -filter {NAME =~ *u_async_rd_ctrl/u_graycntr/gray_reg[*]/C}] -to [get_pins -hier -filter {NAME =~ *u_sync_signle_bit2/d_meta_reg[0][*]/D}] $gt_period
 <: if {$ERROR_INJ != 0} { :>
-#error injection
-set_false_path -through [get_ports ber_code[*]]
-set_false_path -from [get_pins -hier -filter {NAME =~ *ber_code_reg_reg[*]/C}]
-set_false_path -from [get_pins -hier -filter {NAME =~ *u_rifl_err_inj/err_vec_reg[*]/C}]
 <: } :>
+# ---------------------------------------------------------------------------
+# NO timing exceptions in this file (2026-09-30).  Every RIFL exception lives in
+# impl_xdc.ttcl only.  Vivado parses this synthesis-scoped file at link time,
+# scoped to the same cell, immediately AFTER the implementation-scoped file; a
+# copy of the multicycles here (which carried no hold statements) was read last
+# and became the governing setup exception, doubling every exception in the
+# implemented design (136 multicycle statements where 64 are intended).  The
+# cores are synthesized out of context (ooc_xdc.ttcl), so nothing in this file
+# affects synthesis.
+# ---------------------------------------------------------------------------

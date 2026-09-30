@@ -27,6 +27,7 @@ module rifl_tx #
     input logic tx_frame_clk,
     input logic tx_gt_clk,
     input logic tx_frame_rst,
+    input logic tx_gt_rst,
 //gt
     output logic [GT_WIDTH-1:0] gt_tx_data,
 ////user data interface
@@ -116,7 +117,7 @@ module rifl_tx #
         .FRAME_ID_WIDTH (FRAME_ID_WIDTH )
     ) u_vcode_gen(
     	.clk      (tx_gt_clk),
-        .rst      (tx_frame_rst),
+        .rst      (tx_gt_rst),
         .sof      (sof_scrambler),
         .data_in  (scrambled_data),
         .data_out (gt_tx_data)
