@@ -83,6 +83,12 @@ set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :> -from [get_pin
 #vcode_val
 set_multicycle_path -quiet -setup <=: $FRAME_CLK_RATIO :> -from [get_pins -hier -filter {NAME =~ *frame_id_threshold_reg[*]/C}]
 set_multicycle_path -quiet -hold <=: [expr $FRAME_CLK_RATIO-1] :>  -from [get_pins -hier -filter {NAME =~ *frame_id_threshold_reg[*]/C}]
+#(2026-09-30, audit row 14) the receive validator's error flag carries NO multicycle any more: its
+#frame-rate sources (the frame identifier and the threshold) are covered by the two -from statements
+#above, and its per-cycle sources (the aligner output register, the running check register, the beat
+#counter) update on every recovered-clock edge, so the true relationship there is one period.  The
+#former "-to *rx_error_reg/D" pair stated four periods for all of them and hid a path that is
+#negative at one period on the rev33 placement; that path must now close in the build.
 
 <: } :>
 <: if {$USER_CLK_RATIO != 1} { :>

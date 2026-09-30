@@ -35,7 +35,6 @@ module rifl_core #
     //rst
     input logic rst,
     input logic tx_frame_rst,
-    input logic rx_frame_rst,
     input logic tx_gt_rst,
     input logic rx_gt_rst,
     //data
@@ -169,7 +168,6 @@ module rifl_core #
             .tx_frame_rst   (tx_frame_rst),
             .tx_gt_rst(tx_gt_rst),
             .rx_gt_rst(rx_gt_rst),
-            .rx_frame_rst   (rx_frame_rst),
             .clk_cnt        (clk_cnt),
             .gt_rx_data     (gt_rx_data[i]),
             .rx_lane_tdata  (rx_lane_tdata[i]),

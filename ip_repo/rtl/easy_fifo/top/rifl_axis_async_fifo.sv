@@ -34,7 +34,8 @@ module rifl_axis_async_fifo #
     parameter int DEPTH = 16
 )
 (
-    input logic rst,
+    input logic rst,       //write-domain reset (synchronous to s_axis_aclk, or asynchronous)
+    input logic rd_rst,    //read-domain reset (synchronous to m_axis_aclk); 2026-09-30, was the write-domain rst
     input logic s_axis_aclk,
     input logic m_axis_aclk,
     input logic [DWIDTH-1:0] s_axis_tdata = {DWIDTH{1'b0}},
@@ -66,8 +67,8 @@ module rifl_axis_async_fifo #
     //read-domain copy for the underflow sticky clear
     (* ASYNC_REG = "TRUE" *) logic rst_rd_meta = 1'b1;
     (* ASYNC_REG = "TRUE" *) logic rst_rd      = 1'b1;
-    always_ff @(posedge m_axis_aclk or posedge rst) begin
-        if (rst) begin
+    always_ff @(posedge m_axis_aclk or posedge rd_rst) begin
+        if (rd_rst) begin
             rst_rd_meta <= 1'b1;
             rst_rd      <= 1'b1;
         end

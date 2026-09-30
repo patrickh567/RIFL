@@ -165,9 +165,28 @@ module RIFL #
     //released synchronously on its own clock, so every register of a domain leaves reset on one edge and
     //the paths from the synchronizer output to the registers it resets are ordinary timed single-cycle
     //paths.  The XPM macro carries its own constraint for the asynchronous assert path.
+    //Each macro output (*_sync) feeds one fanout register with an asynchronous preset from that output
+    //and a synchronous release, marked for replication: the macro's own last stage must not drive the
+    //thousands of reset loads at the divide-by-one period.  Assert stays asynchronous end to end; the
+    //release is one further cycle later.  The distributed reset (*_rst) is the fanout register's output.
+    logic tx_usr_rst_sync;
+    logic tx_gt_rst_sync;
+    logic rx_gt_rst_sync;
     logic tx_usr_rst;
     logic tx_gt_rst;
     logic rx_gt_rst;
+    (* MAX_FANOUT = 128 *) logic tx_gt_rst_r = 1'b1;
+    (* MAX_FANOUT = 128 *) logic rx_gt_rst_r = 1'b1;
+    always_ff @(posedge tx_gt_clk, posedge tx_gt_rst_sync) begin
+        if (tx_gt_rst_sync) tx_gt_rst_r <= 1'b1;
+        else                tx_gt_rst_r <= 1'b0;
+    end
+    always_ff @(posedge rx_gt_clk, posedge rx_gt_rst_sync) begin
+        if (rx_gt_rst_sync) rx_gt_rst_r <= 1'b1;
+        else                rx_gt_rst_r <= 1'b0;
+    end
+    assign tx_gt_rst = tx_gt_rst_r;
+    assign rx_gt_rst = rx_gt_rst_r;
     //status
     logic [2:0] tx_state[N_CHANNEL-1:0];
     logic [2:0] tx_state_core[N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];
@@ -235,7 +254,7 @@ module RIFL #
     ) u_sync_tx_gt_rst (
         .src_arst  (tx_frame_rst|tx_poweron_rst),
         .dest_clk  (tx_gt_clk),
-        .dest_arst (tx_gt_rst)
+        .dest_arst (tx_gt_rst_sync)
     );
     xpm_cdc_async_rst #(
         .DEST_SYNC_FF    (4),
@@ -244,7 +263,7 @@ module RIFL #
     ) u_sync_rx_gt_rst (
         .src_arst  (rx_frame_rst),
         .dest_clk  (rx_gt_clk),
-        .dest_arst (rx_gt_rst)
+        .dest_arst (rx_gt_rst_sync)
     );
     clock_compensate u_clock_compensate(.*);
 
@@ -373,8 +392,14 @@ module RIFL #
         ) u_sync_tx_usr_rst (
             .src_arst  (tx_frame_rst|tx_poweron_rst),
             .dest_clk  (usr_clk),
-            .dest_arst (tx_usr_rst)
+            .dest_arst (tx_usr_rst_sync)
         );
+        (* MAX_FANOUT = 128 *) logic tx_usr_rst_r = 1'b1;
+        always_ff @(posedge usr_clk, posedge tx_usr_rst_sync) begin
+            if (tx_usr_rst_sync) tx_usr_rst_r <= 1'b1;
+            else                 tx_usr_rst_r <= 1'b0;
+        end
+        assign tx_usr_rst = tx_usr_rst_r;
     end
     else begin
         assign usr_clk = tx_frame_clk;
@@ -546,7 +571,6 @@ module RIFL #
             .tx_frame_clk          (tx_frame_clk          ),
             .rst                   (rst                   ),
             .tx_frame_rst          (tx_frame_rst|tx_poweron_rst),
-            .rx_frame_rst          (rx_frame_rst          ),
             .tx_gt_rst             (tx_gt_rst             ),
             .rx_gt_rst             (rx_gt_rst             ),
             .rifl_core_tx_tdata    (rifl_core_tx_tdata[i] ),

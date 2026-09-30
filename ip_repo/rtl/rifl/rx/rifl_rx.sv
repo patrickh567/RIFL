@@ -30,7 +30,6 @@ module rifl_rx #
     input logic rx_gt_clk,
     input logic rst,
     input logic tx_frame_rst,
-    input logic rx_frame_rst,
     input logic tx_gt_rst,
     input logic rx_gt_rst,
     input logic [CNT_WIDTH-1:0] clk_cnt,
@@ -178,16 +177,16 @@ module rifl_rx #
         .DWIDTH (GT_WIDTH+2),
         .DEPTH  (32)
     ) u_rifl_axis_async_fifo(
-        //rx_gt_rst (2026-09-30: the receive frame reset re-synchronized on rx_gt_clk itself, so the
-        //release is synchronous to the write clock the XPM macro requires), NOT raw rst (2026-08 bring-up wedge fix): the XPM fifo's reset
-        //FSM requires its clocks stable while rst sequences, but raw rst deasserts long
-        //before the recovered rx clock exists/stabilizes at CDR lock -- ~61% of resets
-        //left one lane's fifo reset-wedged (rd_rst_busy stuck -> lane dead -> merge
-        //blocked -> internal buffers fill -> local_fc PAUSE -> peer TX frozen at 6
-        //frames).  rx_frame_rst is the same rst, re-synced on the RECOVERED frame
-        //clock (releases only after that domain is alive) -- the reset every sibling
-        //block in this front end already uses.
+        //Resets (2026-09-30): the write side takes the receive frame reset re-synchronized on rx_gt_clk
+        //itself (rx_gt_rst), which is what the XPM macro requires (a reset synchronous to its write
+        //clock) and which keeps the 2026-08 property that the reset stays asserted until the recovered
+        //clock domain is alive: raw rst deasserts long before the recovered rx clock exists at CDR lock,
+        //and that used to leave one lane's FIFO reset-wedged (rd_rst_busy stuck -> lane dead -> merge
+        //blocked -> local_fc PAUSE -> peer TX frozen) in ~61% of resets.  The read-domain copy (only the
+        //underflow sticky clear) takes the transmit transceiver-clock reset, so no reset crosses from the
+        //recovered clock into the transmit clock.
         .rst           (rx_gt_rst),
+        .rd_rst        (tx_gt_rst),
         .s_axis_aclk   (rx_gt_clk),
         .m_axis_aclk   (tx_gt_clk),
         .s_axis_tdata  ({crc_good,sof_descrambler,descrambled_data}),
