@@ -30,7 +30,13 @@ module clock_compensate(
     input logic init_clk,
     input logic tx_frame_clk,
     input logic rx_frame_clk,
-    input logic rst,
+    //resets (2026-09-30): both synchronized by rifl_rst_gen -- asserted asynchronously with the
+    //raw core reset, released on a known edge of the clock each is used on.  The block used to take
+    //the raw core reset directly, so its registers left reset at an instant unrelated to their
+    //clocks; that was benign only because the insertion counter is also held clear while either
+    //clock group is inactive and starts from zero, which was written down nowhere.
+    input logic tx_frame_rst,    //frame-domain: the idle-insertion counter and request
+    input logic init_rst,        //management-clock domain: the drift telemetry
     input logic clock_active,
     output logic compensate,
 //status / telemetry (init_clk domain): measured ppm-sign resolved (locked) + 2-bit sign
@@ -76,8 +82,8 @@ module clock_compensate(
 //---- fixed-rate insertion counter: free-running; request one idle-frame substitution
 //     at each rollover.  Registered output, active whenever the tx clock is active --
 //     including the entire bring-up, so there is no unprotected startup window. ----
-    always_ff @(posedge tx_frame_clk or posedge rst) begin
-        if (rst) begin
+    always_ff @(posedge tx_frame_clk or posedge tx_frame_rst) begin
+        if (tx_frame_rst) begin
             comp_period_cnt <= '0;
             compensate      <= 1'b0;
         end
@@ -115,7 +121,7 @@ module clock_compensate(
     ) sync_tx_cntr(
     	.clk_in  (tx_frame_clk),
         .clk_out (init_clk),
-        .rst     (rst),
+        .rst     (init_rst),
         .din     (tx_cnt_gray),
         .dout    (tx_cnt_gray_init_synced)
     );
@@ -125,7 +131,7 @@ module clock_compensate(
     ) sync_rx_cntr(
     	.clk_in  (rx_frame_clk),
         .clk_out (init_clk),
-        .rst     (rst),
+        .rst     (init_rst),
         .din     (rx_cnt_gray),
         .dout    (rx_cnt_gray_init_synced)
     );
@@ -149,8 +155,8 @@ module clock_compensate(
     // boundary, so the reading reflects real frequency drift accumulated over the
     // whole window, not a transient wander excursion.  Re-arms to UNKNOWN on far-end
     // link-down so a reconnect re-measures cleanly.
-    always_ff @(posedge init_clk or posedge rst) begin
-        if (rst)
+    always_ff @(posedge init_clk or posedge init_rst) begin
+        if (init_rst)
             compensate_type <= UNKNOWN;
         else if (~clock_active | ~far_end_up_synced)
             compensate_type <= UNKNOWN;
@@ -170,16 +176,16 @@ module clock_compensate(
 //     the sign FSM samples the completed window's slew. ----
     assign step_signed = $signed(cnt_difference_wire - diff_last);
     assign win_tick    = (win_cnt == {WIN_WIDTH{1'b1}});
-    always_ff @(posedge init_clk or posedge rst) begin
-        if (rst)
+    always_ff @(posedge init_clk or posedge init_rst) begin
+        if (init_rst)
             win_cnt <= '0;
         else if (~clock_active | ~far_end_up_synced)
             win_cnt <= '0;
         else
             win_cnt <= win_cnt + 1'b1;
     end
-    always_ff @(posedge init_clk or posedge rst) begin
-        if (rst) begin
+    always_ff @(posedge init_clk or posedge init_rst) begin
+        if (init_rst) begin
             diff_last <= {CNT_WIDTH{1'b0}};
             drift_acc <= '0;
         end
@@ -201,7 +207,7 @@ module clock_compensate(
 //     and holds in reset otherwise, so the bring-up transient never corrupts a window
 //     and a link-down re-measures cleanly on re-up. ----
     sync_signle_bit #(.SIZE(1), .N_STAGE(3)) u_sync_far_end_up (
-        .clk_in (tx_frame_clk), .clk_out(init_clk), .rst(rst),
+        .clk_in (tx_frame_clk), .clk_out(init_clk), .rst(init_rst),
         .din    (far_end_up),   .dout   (far_end_up_synced));
 
 //status outputs (init_clk domain): comp_type is the measured ppm-sign FSM state;

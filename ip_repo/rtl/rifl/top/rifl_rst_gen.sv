@@ -18,7 +18,10 @@ module rifl_rst_gen (
     input logic gt_rst,
     output logic tx_frame_rst,
     output logic rx_frame_rst,
-    output logic gt_init_rst
+    output logic gt_init_rst,
+    //the core reset re-synchronized on the management clock (2026-09-30): for the registers of the
+    //clock-compensation block's drift telemetry, which used to leave reset asynchronously
+    output logic init_rst
 );
     sync_reset u_sync_gt_init(
     	.clk     (init_clk),
@@ -29,6 +32,11 @@ module rifl_rst_gen (
     	.clk     (tx_frame_clk),
         .rst_in  (rst),
         .rst_out (tx_frame_rst)
+    );
+    sync_reset u_sync_init(
+    	.clk     (init_clk),
+        .rst_in  (rst),
+        .rst_out (init_rst)
     );
     sync_reset u_sync_rx_frame(
         .clk     (rx_frame_clk),

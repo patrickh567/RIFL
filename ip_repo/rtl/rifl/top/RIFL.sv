@@ -139,6 +139,7 @@ module RIFL #
     logic tx_frame_rst;
     logic rx_frame_rst;
     logic gt_init_rst;
+    logic init_rst;      //raw core reset synchronized on the management clock (rifl_rst_gen)
 
 //gt
     logic tx_gt_src_clk;
