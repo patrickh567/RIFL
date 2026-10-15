@@ -28,7 +28,10 @@ module rx_temporal_cb # (
     output logic [DWIDTH/8-1:0] m_axis_tkeep,
     output logic m_axis_tlast,
     output logic m_axis_tvalid,
-    input logic m_axis_tready
+    input logic m_axis_tready,
+    //word accounting (2026-10-14): one bit per lane, high in each cycle the merge takes a word
+    //from that lane's buffer
+    output logic [RATIO-1:0] lane_take
 );
     logic [RATIO-1:0] state_onehot = 1'b1;
 
@@ -72,6 +75,7 @@ module rx_temporal_cb # (
             .m_axis_tready (buffer_tready[i])
         );
         assign buffer_tready[i] = m_axis_tready & state_onehot[i];
+        assign lane_take[i] = buffer_tvalid[i] & buffer_tready[i];
         assign int_tdata[i] = buffer_tdata[i] & {DWIDTH{state_onehot[i]}};
         assign int_tkeep[i] = buffer_tkeep[i] & {DWIDTH/8{state_onehot[i]}};
         assign int_tlast[i] = buffer_tlast[i] & state_onehot[i];

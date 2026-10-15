@@ -64,7 +64,12 @@ module rifl_rx #
     output logic gb_mm_dbg,
 //C3 bisection tap T2: PRBS-31 integrity of this lane just after rx_dwidth_conv
 //(post-descrambler, pre-sync-FIFO).  {miss, err_cnt[7:0], first_pos[7:0]} @tx_gt_clk.
-    output logic [16:0] tap2_dbg
+    output logic [16:0] tap2_dbg,
+//word accounting (2026-10-14): frames the frame checker accepted that carry a word, counted as
+//they enter the clock-crossing buffer.  rx_gt_clk domain, wraps; word_cnt_clr_rx is a level
+//already synchronized into rx_gt_clk.
+    input logic word_cnt_clr_rx,
+    output logic [31:0] word_acc_cnt
 );
     localparam int BUFFER_DEPTH = 1 << (FRAME_ID_WIDTH+1);
     localparam int PAUSE_ON_VAL = 2*BUFFER_DEPTH/3;
@@ -197,6 +202,29 @@ module rifl_rx #
         .m_axis_tready (1'b1),
         .ptr_err       (afifo_ptr_err)
     );
+
+//word accounting: count the frames the frame checker accepted whose marker says they carry a
+//word.  Same stream and same rule as rx_dwidth_conv applies downstream of the crossing buffer:
+//the word position restarts at each start-of-frame word, the marker comes from the start-of-
+//frame word (bits 61:60 after descrambling), and the acceptance flag rides on the fourth word.
+    logic [1:0] acc_pos = 2'd0;
+    logic [1:0] acc_meta = 2'b00;
+    always_ff @(posedge rx_gt_clk) begin
+        if (isdata) begin
+            if (sof_descrambler) begin
+                acc_pos  <= 2'd1;
+                acc_meta <= descrambled_data[GT_WIDTH-3-:2];
+            end
+            else
+                acc_pos <= acc_pos + 1'b1;
+        end
+    end
+    always_ff @(posedge rx_gt_clk) begin
+        if (rx_gt_rst | word_cnt_clr_rx)
+            word_acc_cnt <= '0;
+        else if (isdata && acc_pos == 2'd3 && crc_good && (|acc_meta))
+            word_acc_cnt <= word_acc_cnt + 1'b1;
+    end
 
 //write-side drop monitor: the frame parser pushes unconditionally, so a beat
 //presented while the buffer can't accept is lost silently (post-CRC).  Detect in

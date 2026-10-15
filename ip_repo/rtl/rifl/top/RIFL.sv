@@ -98,7 +98,17 @@ module RIFL #
     output logic [31:0] gt_bringup_status,
 //bring-up v3 (coreRev 30): intermittent-loss trigger enable + second status word
     input logic gt_bringup_flap_en,
-    output logic [31:0] gt_bringup_status2
+    output logic [31:0] gt_bringup_status2,
+//word accounting (coreRev 36, 2026-10-14): four word counters per lane, usr_clk domain, wrapping
+//at 2^32, held at zero while word_cnt_clr (a usr_clk-domain level) is high.  Lane L, point k at
+//[(L*4+k)*32 +: 32]:
+//  k=0 words the distributor handed to the lane's transmit buffer
+//  k=1 words the lane transmitter sent for the first time (resends not counted)
+//  k=2 frames the lane's frame checker accepted that carry a word
+//  k=3 words the merge took from the lane
+//Up to four lanes; unused lanes read zero.
+    input logic word_cnt_clr,
+    output logic [511:0] lane_word_cnt_dbg
 );
     localparam int CRC_WIDTH = 12;
     localparam int CRC_POLY = 12'h02f;
@@ -221,6 +231,11 @@ module RIFL #
     logic [CHANNEL_PER_GRP-1:0] fifo_drop_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] sf_ovf_core[N_BOUNDING_GRP-1:0];
     logic [7:0] sf_hwm_core[N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];
+    //word accounting (see the block at the end of this module)
+    logic [31:0] word_sent_core[N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];  //tx_frame_clk
+    logic [31:0] word_acc_core [N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];  //rx_gt_clk
+    logic [N_BOUNDING_GRP-1:0] tx_lane_take, rx_lane_take;                  //usr_clk
+    logic word_clr_usr, word_clr_frame, word_clr_rx;
     logic [CHANNEL_PER_GRP-1:0] gb_mm_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_pause_request_core[N_BOUNDING_GRP-1:0];
     logic [CHANNEL_PER_GRP-1:0] rx_retrans_request_core[N_BOUNDING_GRP-1:0];
@@ -457,10 +472,12 @@ module RIFL #
             .m_axis_tkeep  (rifl_core_tx_tkeep),
             .m_axis_tlast  (rifl_core_tx_tlast),
             .m_axis_tvalid (rifl_core_tx_tvalid),
-            .m_axis_tready (rifl_core_tx_tready)
+            .m_axis_tready (rifl_core_tx_tready),
+            .lane_take     (tx_lane_take)
         );
     end
     else begin
+        assign tx_lane_take[0] = tx_narrow_tvalid & tx_narrow_tready;
         assign rifl_core_tx_tdata[0] = tx_narrow_tdata;
         assign rifl_core_tx_tkeep[0] = tx_narrow_tkeep;
         assign rifl_core_tx_tlast[0] = tx_narrow_tlast;
@@ -604,7 +621,11 @@ module RIFL #
             .sf_ovf_dbg            (sf_ovf_core[i]),
             .sf_hwm_dbg            (sf_hwm_core[i]),
             .gb_mm_dbg             (gb_mm_core[i]),
-            .tap2_dbg              (tap2_core[i])
+            .tap2_dbg              (tap2_core[i]),
+            .word_cnt_clr_frame    (word_clr_frame),
+            .word_cnt_clr_rx       (word_clr_rx),
+            .word_sent_cnt         (word_sent_core[i]),
+            .word_acc_cnt          (word_acc_core[i])
         );
     end
 
@@ -633,10 +654,12 @@ module RIFL #
             .m_axis_tkeep  (rx_narrow_tkeep),
             .m_axis_tlast  (rx_narrow_tlast),
             .m_axis_tvalid (rx_narrow_tvalid),
-            .m_axis_tready (rx_narrow_tready)
+            .m_axis_tready (rx_narrow_tready),
+            .lane_take     (rx_lane_take)
         );
     end
     else begin
+        assign rx_lane_take[0] = rx_narrow_tvalid & rx_narrow_tready;
         assign merge_slip_dbg = '0;
         assign rx_narrow_tdata = rifl_core_rx_tdata[0];
         assign rx_narrow_tkeep = rifl_core_rx_tkeep[0];
@@ -707,5 +730,57 @@ module RIFL #
         assign tx_state_retrans[i] = tx_state[i] == 3'd3;
         assign tx_state_send_retrans[i] = tx_state[i] == 3'd4;
         assign tx_state_normal[i] = tx_state[i] == 3'd5;
+    end
+//word accounting (coreRev 36, 2026-10-14).  Four points per lane, so a lost word can be placed:
+//distributor hand-off, first send, acceptance at the far frame checker, merge take.  Points 0 and
+//3 count in usr_clk; point 1 counts in tx_frame_clk and point 2 in rx_gt_clk (inside rifl_core),
+//and both cross into usr_clk as gray code.  Every counter steps by at most one per clock of its
+//own domain, which is what the gray crossing needs; the chained values are exact once traffic
+//has stopped.  Kept after every other generate construct of this module so the automatic names
+//of the existing unnamed generate blocks do not change.
+    always_ff @(posedge usr_clk) word_clr_usr <= word_cnt_clr;
+    xpm_cdc_single #(.DEST_SYNC_FF(4), .INIT_SYNC_FF(0), .SIM_ASSERT_CHK(0), .SRC_INPUT_REG(0))
+        u_word_clr_frame (.src_clk(1'b0), .src_in(word_cnt_clr), .dest_clk(tx_frame_clk), .dest_out(word_clr_frame));
+    xpm_cdc_single #(.DEST_SYNC_FF(4), .INIT_SYNC_FF(0), .SIM_ASSERT_CHK(0), .SRC_INPUT_REG(0))
+        u_word_clr_rx (.src_clk(1'b0), .src_in(word_cnt_clr), .dest_clk(rx_gt_clk), .dest_out(word_clr_rx));
+    logic [31:0] word_hand_cnt [N_BOUNDING_GRP-1:0];
+    logic [31:0] word_take_cnt [N_BOUNDING_GRP-1:0];
+    always_ff @(posedge usr_clk) begin
+        for (int g = 0; g < N_BOUNDING_GRP; g++) begin
+            if (tx_usr_rst | word_clr_usr) begin
+                word_hand_cnt[g] <= '0;
+                word_take_cnt[g] <= '0;
+            end
+            else begin
+                if (tx_lane_take[g]) word_hand_cnt[g] <= word_hand_cnt[g] + 1'b1;
+                if (rx_lane_take[g]) word_take_cnt[g] <= word_take_cnt[g] + 1'b1;
+            end
+        end
+    end
+    logic [31:0] word_sent_usr [N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];
+    logic [31:0] word_acc_usr  [N_BOUNDING_GRP-1:0][CHANNEL_PER_GRP-1:0];
+    for (i = 0; i < N_BOUNDING_GRP; i++) begin: g_word_cdc
+        for (j = 0; j < CHANNEL_PER_GRP; j++) begin: g_ch
+            xpm_cdc_gray #(.DEST_SYNC_FF(4), .INIT_SYNC_FF(0), .REG_OUTPUT(1), .SIM_ASSERT_CHK(0),
+                           .SIM_LOSSLESS_GRAY_CHK(0), .WIDTH(32))
+                u_sent_cdc (.src_clk(tx_frame_clk), .src_in_bin(word_sent_core[i][j]),
+                            .dest_clk(usr_clk), .dest_out_bin(word_sent_usr[i][j]));
+            xpm_cdc_gray #(.DEST_SYNC_FF(4), .INIT_SYNC_FF(0), .REG_OUTPUT(1), .SIM_ASSERT_CHK(0),
+                           .SIM_LOSSLESS_GRAY_CHK(0), .WIDTH(32))
+                u_acc_cdc  (.src_clk(rx_gt_clk), .src_in_bin(word_acc_core[i][j]),
+                            .dest_clk(usr_clk), .dest_out_bin(word_acc_usr[i][j]));
+        end
+    end
+    //points 0 and 3 are per bonding group; with one lane per group (this project) that is per lane
+    for (i = 0; i < 4; i++) begin: g_word_out
+        if (i < N_CHANNEL) begin: g_on
+            assign lane_word_cnt_dbg[(i*4+0)*32 +: 32] = word_hand_cnt[i/CHANNEL_PER_GRP];
+            assign lane_word_cnt_dbg[(i*4+1)*32 +: 32] = word_sent_usr[i/CHANNEL_PER_GRP][i%CHANNEL_PER_GRP];
+            assign lane_word_cnt_dbg[(i*4+2)*32 +: 32] = word_acc_usr [i/CHANNEL_PER_GRP][i%CHANNEL_PER_GRP];
+            assign lane_word_cnt_dbg[(i*4+3)*32 +: 32] = word_take_cnt[i/CHANNEL_PER_GRP];
+        end
+        else begin: g_off
+            assign lane_word_cnt_dbg[i*128 +: 128] = '0;
+        end
     end
 endmodule

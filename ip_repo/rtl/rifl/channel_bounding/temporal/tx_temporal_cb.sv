@@ -28,7 +28,10 @@ module tx_temporal_cb # (
     output logic [DWIDTH/8-1:0] m_axis_tkeep[RATIO-1:0],
     output logic m_axis_tlast[RATIO-1:0],
     output logic m_axis_tvalid[RATIO-1:0],
-    input logic m_axis_tready[RATIO-1:0]
+    input logic m_axis_tready[RATIO-1:0],
+    //word accounting (2026-10-14): one bit per lane, high in each cycle the distributor hands a
+    //word to that lane's buffer (the buffer always keeps a word it accepts)
+    output logic [RATIO-1:0] lane_take
 );
     logic [RATIO-1:0] state_onehot = 1'b1;
 
@@ -70,6 +73,7 @@ module tx_temporal_cb # (
         assign int_tkeep[i] = s_axis_tkeep;
         assign int_tlast[i] = s_axis_tlast;
         assign int_tvalid[i] = s_axis_tvalid & state_onehot[i];
+        assign lane_take[i] = int_tvalid[i] & int_tready[i];
     end
 
     assign s_axis_tready = |(int_tready & state_onehot);

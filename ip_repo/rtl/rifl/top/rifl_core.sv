@@ -79,7 +79,14 @@ module rifl_core #
     output logic [7:0] sf_hwm_dbg[N_CHANNEL-1:0],
     output logic [N_CHANNEL-1:0] gb_mm_dbg,
     //C3 bisection tap T2 (per channel, from rifl_rx)
-    output logic [16:0] tap2_dbg[N_CHANNEL-1:0]
+    output logic [16:0] tap2_dbg[N_CHANNEL-1:0],
+    //word accounting (2026-10-14), per channel, wrapping, cleared by the per-soak clear:
+    //  word_sent_cnt  words the lane transmitter sent for the first time (tx_frame_clk domain)
+    //  word_acc_cnt   frames the lane's frame checker accepted that carry a word (rx_gt_clk domain)
+    input logic word_cnt_clr_frame,   //clear level, synchronized into tx_frame_clk
+    input logic word_cnt_clr_rx,      //clear level, synchronized into rx_gt_clk
+    output logic [31:0] word_sent_cnt[N_CHANNEL-1:0],
+    output logic [31:0] word_acc_cnt[N_CHANNEL-1:0]
 );
 //tx
     logic [PAYLOAD_WIDTH-1:0] tx_lane_tdata[N_CHANNEL-1:0];
@@ -188,8 +195,20 @@ module rifl_core #
             .sf_ovf_dbg     (sf_ovf_dbg[i]),
             .sf_hwm_dbg     (sf_hwm_dbg[i]),
             .gb_mm_dbg      (gb_mm_dbg[i]),
-            .tap2_dbg       (tap2_dbg[i])
+            .tap2_dbg       (tap2_dbg[i]),
+            .word_cnt_clr_rx(word_cnt_clr_rx),
+            .word_acc_cnt   (word_acc_cnt[i])
         );
+        //a word is sent for the first time exactly when the lane transmitter accepts it: the
+        //transmitter is ready only in its normal state, and that is the cycle it stores the word
+        //for resending and puts it in the outgoing frame (tx_spatial_cb already gates valid with
+        //ready, so an accepted beat always carries a word)
+        always_ff @(posedge tx_frame_clk) begin
+            if (tx_frame_rst | word_cnt_clr_frame)
+                word_sent_cnt[i] <= '0;
+            else if (tx_lane_tvalid[i] & tx_lane_tready[i])
+                word_sent_cnt[i] <= word_sent_cnt[i] + 1'b1;
+        end
     end
 
     rx_spatial_cb #(
