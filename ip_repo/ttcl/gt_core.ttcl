@@ -62,8 +62,14 @@ module rifl_gt_wrapper # (
 //(quasi-static levels), cdr_stable on init_clk.  Observe-only.
     output logic [3:0] cal_dbg,       // {btx_err, btx_done, brx_err, brx_done}
     output logic cdr_stable_dbg,
+//per-lane CDR lock (coreRev 37): each transceiver's RXCDRLOCK output, raw and asynchronous.
+//Observe-only.
+    output logic [N_CHANNEL-1:0] cdr_lock_lanes,
 //calibration retrigger enable (CSR; 0 = legacy behavior, helper start stays tied off)
     input logic cal_retrig_en,
+//receive realignment from software (coreRev 37): CSR level on init_clk.  Each rising edge
+//starts one receive alignment run through the helper's start input; nothing is reset.
+    input logic realign_req,
 //bring-up v2 (coreRev 28): autonomous receive bring-up keyed on the master lane's
 //up-filter (proof the partner transmits) -> link-wide rx datapath reset -> held
 //alignment -> check.  Inert when bringup_v2_en=0 (legacy retry stays in charge).
@@ -95,6 +101,7 @@ module rifl_gt_wrapper # (
     logic bypass_rx_error_gt;
     logic cdr_stable_gt;
     logic cal_start_user;
+    logic cal_start_rxsync;     //declared before the gt_core instance that uses it
     logic [N_CHANNEL-1:0] txpmaresetdone_out;
     logic [N_CHANNEL-1:0] txprgdivresetdone_out;
     logic [N_CHANNEL-1:0] rxpmaresetdone_out;
@@ -171,6 +178,7 @@ module rifl_gt_wrapper # (
         .gtwiz_reset_rx_pll_and_datapath_in      (1'b0),
         .gtwiz_reset_rx_datapath_in              (rst_rx_datapath_gt),
         .gtwiz_reset_rx_cdr_stable_out           (cdr_stable_gt),
+        .rxcdrlock_out                           (cdr_lock_lanes),
         .gtwiz_reset_tx_done_out                 (rst_tx_done_gt),
         .gtwiz_reset_rx_done_out                 (rst_rx_done_gt),
         .gtwiz_userclk_tx_active_in              (tx_usr_clk_active),
@@ -229,7 +237,6 @@ module rifl_gt_wrapper # (
 //          own domain and its round trip far exceeds the level, so one
 //          level = at most one run)
     logic cal_done_init;
-    logic cal_start_rxsync;
     sync_signle_bit sync_cal_done (
         .clk_in  (rxusrclk2),
         .clk_out (init_clk),
@@ -237,6 +244,24 @@ module rifl_gt_wrapper # (
         .din     (bypass_rx_done_gt),
         .dout    (cal_done_init)
     );
+    //software realignment (coreRev 37): a rising edge of realign_req becomes the same
+    //64-cycle start level the retrigger produces.  It is not gated by the retrigger or
+    //bring-up controller enables.  A request while the helper is held in reset is
+    //dropped; the helper's done count shows whether a run happened.  The two start
+    //sources are combined in one register so the synchronizer sees a single flop.
+    logic realign_req_d = 1'b0;
+    logic [6:0] realign_cnt = '0;
+    logic start_req_r = 1'b0;
+    always_ff @(posedge init_clk) begin
+        realign_req_d <= realign_req;
+        if (gt_init_rst)
+            realign_cnt <= '0;
+        else if (realign_req & ~realign_req_d)
+            realign_cnt <= 7'd64;
+        else if (|realign_cnt)
+            realign_cnt <= realign_cnt - 7'd1;
+        start_req_r <= cal_start_user | (|realign_cnt);
+    end
     //rst deliberately tied off: the destination flops live in the recovered-clock
     //domain, so an init-domain reset would put its release on an impossible
     //cross-domain CLR path.  Unreset is safe here: the chain self-flushes in two
@@ -246,7 +271,7 @@ module rifl_gt_wrapper # (
         .clk_in  (init_clk),
         .clk_out (rxusrclk2),
         .rst     (1'b0),
-        .din     (cal_start_user),
+        .din     (start_req_r),
         .dout    (cal_start_rxsync)
     );
     //interlock for manual CSR use (every sweep mode already clears bit 3 when it sets
