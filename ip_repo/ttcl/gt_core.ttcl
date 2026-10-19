@@ -65,6 +65,9 @@ module rifl_gt_wrapper # (
 //per-lane CDR lock (coreRev 37): each transceiver's RXCDRLOCK output, raw and asynchronous.
 //Observe-only.
     output logic [N_CHANNEL-1:0] cdr_lock_lanes,
+//per-lane phase alignment done (coreRev 37): each transceiver's RXPHALIGNDONE output, raw and
+//asynchronous, the same signals the alignment helper combines.  Observe-only.
+    output logic [N_CHANNEL-1:0] phaligndone_lanes,
 //calibration retrigger enable (CSR; 0 = legacy behavior, helper start stays tied off)
     input logic cal_retrig_en,
 //receive realignment from software (coreRev 37): CSR level on init_clk.  Each rising edge
@@ -179,6 +182,7 @@ module rifl_gt_wrapper # (
         .gtwiz_reset_rx_datapath_in              (rst_rx_datapath_gt),
         .gtwiz_reset_rx_cdr_stable_out           (cdr_stable_gt),
         .rxcdrlock_out                           (cdr_lock_lanes),
+        .rxphaligndone_out                       (phaligndone_lanes),
         .gtwiz_reset_tx_done_out                 (rst_tx_done_gt),
         .gtwiz_reset_rx_done_out                 (rst_rx_done_gt),
         .gtwiz_userclk_tx_active_in              (tx_usr_clk_active),

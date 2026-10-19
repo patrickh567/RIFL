@@ -104,8 +104,10 @@ module RIFL #
 //                   link's four lanes through the transceiver wizard's alignment start input.
 //                   Nothing is reset.  Not gated by gt_cal_retrig_en or gt_bringup_v2_en.
 //  gt_cdrlock_dbg : each lane's RXCDRLOCK, raw and asynchronous; observe-only.
+//  gt_phaligndone_dbg : each lane's RXPHALIGNDONE, raw and asynchronous; observe-only.
     input logic gt_realign_req,
     output logic [N_CHANNEL-1:0] gt_cdrlock_dbg,
+    output logic [N_CHANNEL-1:0] gt_phaligndone_dbg,
 //word accounting (coreRev 36, 2026-10-14): four word counters per lane, usr_clk domain, wrapping
 //at 2^32, held at zero while word_cnt_clr (a usr_clk-domain level) is high.  Lane L, point k at
 //[(L*4+k)*32 +: 32]:
@@ -352,6 +354,7 @@ module RIFL #
         .cal_dbg           (gt_cal_dbg[3:0]),
         .cdr_stable_dbg    (gt_cal_dbg[4]),
         .cdr_lock_lanes    (gt_cdrlock_dbg),
+        .phaligndone_lanes (gt_phaligndone_dbg),
         .cal_retrig_en     (gt_cal_retrig_en),
         .realign_req       (gt_realign_req),
         .rx_up_lanes       (rx_up),

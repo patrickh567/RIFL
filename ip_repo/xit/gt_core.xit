@@ -85,7 +85,7 @@ namespace eval rifl {
             CONFIG.RX_INT_DATA_WIDTH "$gt_int_bus_width" \
             CONFIG.RX_BUFFER_MODE {0} \
             CONFIG.RX_QPLL_FRACN_NUMERATOR "$fraqcn" \
-            CONFIG.ENABLE_OPTIONAL_PORTS {loopback_in rxcdrlock_out} \
+            CONFIG.ENABLE_OPTIONAL_PORTS {loopback_in rxcdrlock_out rxphaligndone_out} \
             CONFIG.FREERUN_FREQUENCY "$init_freq" \
             CONFIG.RX_EQ_MODE {AUTO}] $sub_core
     } else {
