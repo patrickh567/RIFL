@@ -1412,6 +1412,19 @@
         </spirit:wire>
       </spirit:port>
       <spirit:port>
+        <spirit:name>gt_rxreset_req</spirit:name>
+        <spirit:wire>
+          <spirit:direction>in</spirit:direction>
+          <spirit:wireTypeDefs>
+            <spirit:wireTypeDef>
+              <spirit:typeName>logic</spirit:typeName>
+              <spirit:viewNameRef>xilinx_anylanguagesynthesis</spirit:viewNameRef>
+              <spirit:viewNameRef>xilinx_anylanguagebehavioralsimulation</spirit:viewNameRef>
+            </spirit:wireTypeDef>
+          </spirit:wireTypeDefs>
+        </spirit:wire>
+      </spirit:port>
+      <spirit:port>
         <spirit:name>gt_phaligndone_dbg</spirit:name>
         <spirit:wire>
           <spirit:direction>out</spirit:direction>

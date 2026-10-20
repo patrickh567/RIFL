@@ -105,7 +105,12 @@ module RIFL #
 //                   Nothing is reset.  Not gated by gt_cal_retrig_en or gt_bringup_v2_en.
 //  gt_cdrlock_dbg : each lane's RXCDRLOCK, raw and asynchronous; observe-only.
 //  gt_phaligndone_dbg : each lane's RXPHALIGNDONE, raw and asynchronous; observe-only.
+//  gt_rxreset_req : init_clk level; each rising edge resets the receive side of this link's four
+//                   lanes through the wizard's receive datapath reset, then reruns the alignment
+//                   after a 2.62 ms hold, the bring-up controller's sequence.  The PLL, the
+//                   transmitters and RIFL's own logic are not reset.  Not gated by either enable.
     input logic gt_realign_req,
+    input logic gt_rxreset_req,
     output logic [N_CHANNEL-1:0] gt_cdrlock_dbg,
     output logic [N_CHANNEL-1:0] gt_phaligndone_dbg,
 //word accounting (coreRev 36, 2026-10-14): four word counters per lane, usr_clk domain, wrapping
@@ -357,6 +362,7 @@ module RIFL #
         .phaligndone_lanes (gt_phaligndone_dbg),
         .cal_retrig_en     (gt_cal_retrig_en),
         .realign_req       (gt_realign_req),
+        .rx_reset_req      (gt_rxreset_req),
         .rx_up_lanes       (rx_up),
         .bringup_v2_en     (gt_bringup_v2_en),
         .bringup_flap_en   (gt_bringup_flap_en),

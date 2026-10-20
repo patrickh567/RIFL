@@ -73,6 +73,10 @@ module rifl_gt_wrapper # (
 //receive realignment from software (coreRev 37): CSR level on init_clk.  Each rising edge
 //starts one receive alignment run through the helper's start input; nothing is reset.
     input logic realign_req,
+//receive-only reset from software (coreRev 37): CSR level on init_clk.  Each rising edge resets
+//the receive side of the four lanes through the wizard's receive datapath reset input, with the
+//bring-up controller's sequence (see the sequencer below).  The PLL and transmitters keep running.
+    input logic rx_reset_req,
 //bring-up v2 (coreRev 28): autonomous receive bring-up keyed on the master lane's
 //up-filter (proof the partner transmits) -> link-wide rx datapath reset -> held
 //alignment -> check.  Inert when bringup_v2_en=0 (legacy retry stays in charge).
@@ -149,9 +153,11 @@ module rifl_gt_wrapper # (
         .channel_good(rx_good_init_synced),
         .rst_out(rst_rx_datapath_legacy)
     );
-    //bring-up v2 supersedes the legacy 42 ms retry when enabled (both are init_clk)
+    //bring-up v2 supersedes the legacy 42 ms retry when enabled (both are init_clk).  The software
+    //receive reset (coreRev 37) is added on top of either; all three are init_clk pulses.
     logic bringup_rx_dp_reset, bringup_helper_hold, helper_hold_rxsync;
-    assign rst_rx_datapath_gt = bringup_v2_en ? bringup_rx_dp_reset : rst_rx_datapath_legacy;
+    logic sw_rx_dp_reset = 1'b0, sw_rx_hold = 1'b0;
+    assign rst_rx_datapath_gt = (bringup_v2_en ? bringup_rx_dp_reset : rst_rx_datapath_legacy) | sw_rx_dp_reset;
 
 //gt_core
     <=: $gt_module_name :> rifl_gt_core_inst (
@@ -318,11 +324,51 @@ module rifl_gt_wrapper # (
         .din     (rx_up_lanes),
         .dout    (rx_up_init)
     );
+    //software receive reset sequencer (coreRev 37), the bring-up controller's RESET, WAIT_FALL,
+    //WAIT_RISE and HOLD steps on their own: on a rising edge of rx_reset_req, pulse the wizard's
+    //receive datapath reset for one cycle and hold the alignment helper; wait for receive reset
+    //done to fall and rise again (each wait gives up after 2^20 cycles, 10.5 ms); keep the helper
+    //held 2^18 more cycles (2.62 ms, at least the clock recovery lock time); then release it, which
+    //starts one alignment run.  RIFL's own receive logic is not reset.  Not gated by either enable.
+    //A request while a sequence is running is ignored.
+    typedef enum logic [1:0] {RR_IDLE, RR_FALL, RR_RISE, RR_HOLD} rr_st_t;
+    rr_st_t rr_st = RR_IDLE;
+    logic rx_reset_req_d = 1'b0;
+    logic [20:0] rr_t = '0;
+    always_ff @(posedge init_clk) begin
+        rx_reset_req_d <= rx_reset_req;
+        sw_rx_dp_reset <= 1'b0;
+        if (gt_init_rst) begin
+            rr_st <= RR_IDLE; rr_t <= '0; sw_rx_hold <= 1'b0;
+        end
+        else begin
+            rr_t <= rr_t + 1'b1;
+            case (rr_st)
+                RR_IDLE: begin
+                    sw_rx_hold <= 1'b0;
+                    if (rx_reset_req & ~rx_reset_req_d) begin
+                        sw_rx_dp_reset <= 1'b1;
+                        sw_rx_hold <= 1'b1;
+                        rr_st <= RR_FALL; rr_t <= '0;
+                    end
+                end
+                RR_FALL: if (~rst_rx_done_init || rr_t[20]) begin rr_st <= RR_RISE; rr_t <= '0; end
+                RR_RISE: if ( rst_rx_done_init || rr_t[20]) begin rr_st <= RR_HOLD; rr_t <= '0; end
+                RR_HOLD: if (rr_t[18]) begin sw_rx_hold <= 1'b0; rr_st <= RR_IDLE; end
+                default: rr_st <= RR_IDLE;
+            endcase
+        end
+    end
+    //the controller's hold and the software hold, combined in one register so the
+    //synchronizer sees a single flop
+    logic hold_req_r = 1'b0;
+    always_ff @(posedge init_clk)
+        hold_req_r <= (bringup_v2_en & bringup_helper_hold) | sw_rx_hold;
     sync_signle_bit sync_helper_hold (
         .clk_in  (init_clk),
         .clk_out (rxusrclk2),
         .rst     (1'b0),
-        .din     (bringup_v2_en & bringup_helper_hold),
+        .din     (hold_req_r),
         .dout    (helper_hold_rxsync)
     );
     rifl_bringup_ctrl #(
