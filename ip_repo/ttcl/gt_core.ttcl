@@ -62,18 +62,18 @@ module rifl_gt_wrapper # (
 //(quasi-static levels), cdr_stable on init_clk.  Observe-only.
     output logic [3:0] cal_dbg,       // {btx_err, btx_done, brx_err, brx_done}
     output logic cdr_stable_dbg,
-//per-lane CDR lock (coreRev 37): each transceiver's RXCDRLOCK output, raw and asynchronous.
+//per-lane CDR lock (coreRev 38): each transceiver's RXCDRLOCK output, raw and asynchronous.
 //Observe-only.
     output logic [N_CHANNEL-1:0] cdr_lock_lanes,
-//per-lane phase alignment done (coreRev 37): each transceiver's RXPHALIGNDONE output, raw and
+//per-lane phase alignment done (coreRev 38): each transceiver's RXPHALIGNDONE output, raw and
 //asynchronous, the same signals the alignment helper combines.  Observe-only.
     output logic [N_CHANNEL-1:0] phaligndone_lanes,
 //calibration retrigger enable (CSR; 0 = legacy behavior, helper start stays tied off)
     input logic cal_retrig_en,
-//receive realignment from software (coreRev 37): CSR level on init_clk.  Each rising edge
+//receive realignment from software (coreRev 38): CSR level on init_clk.  Each rising edge
 //starts one receive alignment run through the helper's start input; nothing is reset.
     input logic realign_req,
-//receive-only reset from software (coreRev 37): CSR level on init_clk.  Each rising edge resets
+//receive-only reset from software (coreRev 38): CSR level on init_clk.  Each rising edge resets
 //the receive side of the four lanes through the wizard's receive datapath reset input, with the
 //bring-up controller's sequence (see the sequencer below).  The PLL and transmitters keep running.
     input logic rx_reset_req,
@@ -154,7 +154,7 @@ module rifl_gt_wrapper # (
         .rst_out(rst_rx_datapath_legacy)
     );
     //bring-up v2 supersedes the legacy 42 ms retry when enabled (both are init_clk).  The software
-    //receive reset (coreRev 37) is added on top of either; all three are init_clk pulses.
+    //receive reset (coreRev 38) is added on top of either; all three are init_clk pulses.
     logic bringup_rx_dp_reset, bringup_helper_hold, helper_hold_rxsync;
     logic sw_rx_dp_reset = 1'b0, sw_rx_hold = 1'b0;
     assign rst_rx_datapath_gt = (bringup_v2_en ? bringup_rx_dp_reset : rst_rx_datapath_legacy) | sw_rx_dp_reset;
@@ -254,7 +254,7 @@ module rifl_gt_wrapper # (
         .din     (bypass_rx_done_gt),
         .dout    (cal_done_init)
     );
-    //software realignment (coreRev 37): a rising edge of realign_req becomes the same
+    //software realignment (coreRev 38): a rising edge of realign_req becomes the same
     //64-cycle start level the retrigger produces.  It is not gated by the retrigger or
     //bring-up controller enables.  A request while the helper is held in reset is
     //dropped; the helper's done count shows whether a run happened.  The two start
@@ -324,7 +324,7 @@ module rifl_gt_wrapper # (
         .din     (rx_up_lanes),
         .dout    (rx_up_init)
     );
-    //software receive reset sequencer (coreRev 37), the bring-up controller's RESET, WAIT_FALL,
+    //software receive reset sequencer (coreRev 38), the bring-up controller's RESET, WAIT_FALL,
     //WAIT_RISE and HOLD steps on their own: on a rising edge of rx_reset_req, pulse the wizard's
     //receive datapath reset for one cycle and hold the alignment helper; wait for receive reset
     //done to fall and rise again (each wait gives up after 2^20 cycles, 10.5 ms); keep the helper

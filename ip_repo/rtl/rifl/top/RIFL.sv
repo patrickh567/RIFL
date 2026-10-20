@@ -99,7 +99,7 @@ module RIFL #
 //bring-up v3 (coreRev 30): intermittent-loss trigger enable + second status word
     input logic gt_bringup_flap_en,
     output logic [31:0] gt_bringup_status2,
-//receive realignment from software and per-lane CDR lock (coreRev 37, 2026-10-19)
+//receive realignment from software and per-lane CDR lock (coreRev 38, 2026-10-19)
 //  gt_realign_req : init_clk level; each rising edge starts one receive alignment run on this
 //                   link's four lanes through the transceiver wizard's alignment start input.
 //                   Nothing is reset.  Not gated by gt_cal_retrig_en or gt_bringup_v2_en.
