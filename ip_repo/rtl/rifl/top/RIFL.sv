@@ -134,8 +134,9 @@ module RIFL #
 //                     as 12.
 //  rx_qual_status   : {gate open, state[2:0], lanes with bad frames in the last failed window[3:0],
 //                      realignments[7:0], restarts[7:0], gate openings[7:0]}; counters saturate and are
-//                     cleared by the core reset.  State 0 waiting for every lane up and the alignment
-//                     done, 1 settling, 2 watching, 3 realigning, 4 open, 7 off.
+//                     cleared by the core reset.  State 0 waiting for every lane up, the alignment done
+//                     and the bring-up controller (when enabled) in its GOOD state, 1 settling,
+//                     2 watching, 3 realigning, 4 open, 7 off.
     input logic rx_qual_en,
     input logic [4:0] rx_qual_win_log2,
     output logic [31:0] rx_qual_status
@@ -292,6 +293,7 @@ module RIFL #
     logic [N_CHANNEL-1:0] qual_bad_init;     //the same on init_clk
     logic [N_CHANNEL-1:0] qual_up_init;      //per-lane up flags on init_clk
     logic qual_cal_init;                     //alignment helper done on init_clk
+    logic qual_ctl_busy;                     //bring-up controller enabled and not yet done (init_clk)
     logic qual_realign_req;                  //the check's realignment request (init_clk)
     logic qual_gate_open;                    //1 = user data may flow (init_clk)
     logic qual_aligning;                     //1 from a request until its hold-off has expired (init_clk)
@@ -450,6 +452,7 @@ module RIFL #
         .win_log2    (rx_qual_win_log2),
         .up_i        (qual_up_init),
         .cal_done_i  (qual_cal_init),
+        .hold_i      (qual_ctl_busy),
         .bad_i       (qual_bad_init),
         .realign_o   (qual_realign_req),
         .gate_open_o (qual_gate_open),
@@ -458,6 +461,10 @@ module RIFL #
     );
     //one request line into the wrapper, which acts on each rising edge
     assign gt_realign_req_any = gt_realign_req | qual_realign_req;
+    //the check waits while the bring-up controller is enabled (status bit 23) and not in its GOOD
+    //state (status [3:0] = 8): the controller's own check needs every lane up continuously, and a
+    //realignment inside it could make it reset the receive side.  Both on init_clk, no crossing.
+    assign qual_ctl_busy = gt_bringup_status[23] & (gt_bringup_status[3:0] != 4'd8);
     //the gate into the transmit frame domain.  Cleared by the core reset, so every transmitter starts
     //gated; with the check disabled it opens two frame clocks after the reset, while the lanes are
     //still down anyway.

@@ -15,7 +15,11 @@
 // bad frame arrives here as a level at least 16 recovered-clock cycles long, already synchronised.
 //
 // Sequence, per link (the four lanes together, because one realignment covers all four):
-//   DOWN   : gate closed.  Wait until every lane is up and the alignment helper reports done.
+//   DOWN   : gate closed.  Wait until every lane is up, the alignment helper reports done, and the
+//            bring-up controller (when enabled) has finished its own bring-up (hold_i low).  The
+//            controller's check needs every lane up continuously for 10.5 ms; a realignment inside
+//            that check could make it time out and reset the receive side, so this check never
+//            runs until the controller is done, and an exhausted controller keeps the gate closed.
 //   SETTLE : both must hold for 2^SETTLE_LOG2 clocks; then the bad-frame record is cleared and the
 //            window starts.  Anything dropping returns to DOWN and counts as a restart.
 //   WATCH  : the window, 2^win_log2 clocks.  A bad frame on any lane ends it: the lanes are recorded
@@ -46,6 +50,7 @@ module rifl_rx_qualify #(
     input  logic [4:0]        win_log2,     // level; the window is 2^win_log2 clocks
     input  logic [N_LANE-1:0] up_i,         // per-lane up flags (synchronised)
     input  logic              cal_done_i,   // alignment helper done (synchronised)
+    input  logic              hold_i,       // 1 = the bring-up controller is enabled and not yet done
     input  logic [N_LANE-1:0] bad_i,        // per-lane bad-frame levels (synchronised)
     output logic              realign_o,    // realignment request level, high 7 clocks per request
     output logic              gate_open_o,  // 1 = user data may flow
@@ -66,7 +71,7 @@ module rifl_rx_qualify #(
     logic [2:0]        req_t = '0;                   // request level timer
     logic              gate = 1'b0;
 
-    wire              ready    = (&up_i) & cal_done_i;
+    wire              ready    = (&up_i) & cal_done_i & ~hold_i;
     wire [4:0]        wl       = (win_log2 < 5'(MIN_WIN_LOG2)) ? 5'(MIN_WIN_LOG2) : win_log2;
     wire              win_done = t[wl];
     wire [N_LANE-1:0] seen_now = seen | bad_i;
