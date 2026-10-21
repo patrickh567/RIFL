@@ -28,7 +28,9 @@ module vcode_val #
     input logic [DWIDTH-1:0] data_in,
     (* keep = "true" *) output logic crc_good_out = 1'b0,
     (* keep = "true" *) output logic rx_error = 1'b0,
-    (* keep = "true" *) output logic isdata = 1'b0
+    (* keep = "true" *) output logic isdata = 1'b0,
+    //bad-frame level for the receive check before user traffic (coreRev 39); see the block at the end
+    output logic qual_bad = 1'b0
 );
     localparam bit [FRAME_ID_WIDTH-1:0] ROLLBACK_CYCLES = 'd16;
 
@@ -41,6 +43,8 @@ module vcode_val #
     logic [CRC_WIDTH-1:0] crc_int_in, crc_int_out;
     (* keep = "true" *) logic [CRC_WIDTH-1:0] crc_previous;
     logic crc_good;
+    //bad-frame detector inputs (coreRev 39), driven inside the frame-width branches below
+    logic q_tail, q_ctl;
 
     always_comb begin
         crc_int_in = crc_previous;
@@ -95,6 +99,9 @@ module vcode_val #
 
         assign crc_good = ~(|(crc_golden ^ crc_int_out ^ frame_id));
         assign crc_golden = data_in[CRC_WIDTH-1:0];
+        //bad-frame detector inputs: every cycle is a whole frame, judged while up
+        assign q_tail = rx_up;
+        assign q_ctl = data_in[DWIDTH-1-:2] != 2'b01;
     end
     else begin
         localparam int CNT_WIDTH = $clog2(FRAME_WIDTH/DWIDTH) == 0 ? 1 : $clog2(FRAME_WIDTH/DWIDTH);
@@ -156,5 +163,56 @@ module vcode_val #
 
         assign crc_golden = data_in[CRC_WIDTH-1:0];
         assign crc_good = ~(|(crc_golden ^ crc_int_out ^ frame_id));
+        //bad-frame detector inputs: the frame's last word (a frame that started while up), and whether
+        //the frame is an idle/pause frame rather than one carrying a word
+        assign q_tail = cnt == TAIL_CNT;
+        assign q_ctl = ~isdata;
+    end
+
+//bad-frame detector for the receive check before user traffic (coreRev 39, 2026-10-20).
+//Judges every frame received while this lane is up, for rifl_rx_qualify.sv, without using the frame-
+//numbering state above, so it stays correct when that state is stale: when the far end resets, its
+//frame numbers restart at zero, and this receiver's expectation does not.  On an intact frame the
+//received check code differs from the one computed here only in the low FRAME_ID_WIDTH bits, which
+//carry the sender's frame number.  So:
+//  - a difference in any higher bit is corruption, on any frame;
+//  - idle and pause frames do not advance the sender's frame number, so on them the low-bit difference
+//    must repeat from one frame to the next; a change is corruption.
+//The reference for the second rule is learned from each idle or pause frame whose higher bits are
+//clean, and forgotten while this lane is not up.  The difference is registered at the frame's last
+//word and judged one clock later, so the check-code logic gains one load no deeper than its existing
+//ones.  Each bad frame holds qual_bad high for 16 clocks, long enough for the 100 MHz management clock
+//to sample it; back-to-back bad frames keep it high.  Observe-only: nothing in this module and nothing
+//in the retransmission protocol uses it.
+    localparam logic [CRC_WIDTH-1:0] Q_HI = {CRC_WIDTH{1'b1}} << FRAME_ID_WIDTH;  //zero when FRAME_ID_WIDTH >= CRC_WIDTH
+    logic                 q_tail_r = 1'b0;
+    logic                 q_ctl_r = 1'b0;
+    logic [CRC_WIDTH-1:0] q_syn = {CRC_WIDTH{1'b0}};
+    logic [CRC_WIDTH-1:0] q_ref = {CRC_WIDTH{1'b0}};
+    logic                 q_ref_vld = 1'b0;
+    logic [4:0]           q_hold = 5'd0;
+    logic                 q_hi_bad, q_bad;
+    assign q_hi_bad = |(q_syn & Q_HI);
+    assign q_bad = q_tail_r & (q_hi_bad | (q_ctl_r & q_ref_vld & ((q_syn & ~Q_HI) != q_ref)));
+    always_ff @(posedge clk) begin
+        q_tail_r <= q_tail;
+        if (q_tail) begin
+            q_syn <= crc_golden ^ crc_int_out;
+            q_ctl_r <= q_ctl;
+        end
+        if (rst | ~rx_up)
+            q_ref_vld <= 1'b0;
+        else if (q_tail_r & q_ctl_r & ~q_hi_bad) begin
+            q_ref <= q_syn & ~Q_HI;
+            q_ref_vld <= 1'b1;
+        end
+        if (rst)
+            q_hold <= 5'd0;
+        else if (q_bad)
+            q_hold <= 5'd16;
+        else if (|q_hold)
+            q_hold <= q_hold - 1'b1;
+        //registered so the synchronizer that takes it samples a flop
+        qual_bad <= |q_hold;
     end
 endmodule

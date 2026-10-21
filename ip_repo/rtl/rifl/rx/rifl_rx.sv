@@ -69,7 +69,10 @@ module rifl_rx #
 //they enter the clock-crossing buffer.  rx_gt_clk domain, wraps; word_cnt_clr_rx is a level
 //already synchronized into rx_gt_clk.
     input logic word_cnt_clr_rx,
-    output logic [31:0] word_acc_cnt
+    output logic [31:0] word_acc_cnt,
+//receive check before user traffic (coreRev 39): bad-frame level from the frame checker, at least
+//16 rx_gt_clk cycles per bad frame (vcode_val.sv); rx_gt_clk domain, registered
+    output logic qual_bad_dbg
 );
     localparam int BUFFER_DEPTH = 1 << (FRAME_ID_WIDTH+1);
     localparam int PAUSE_ON_VAL = 2*BUFFER_DEPTH/3;
@@ -147,7 +150,8 @@ module rifl_rx #
         .data_in      (gt_rx_data_aligned),
         .crc_good_out (crc_good),
         .rx_error     (rx_error_vcode),
-        .isdata       (isdata)
+        .isdata       (isdata),
+        .qual_bad     (qual_bad_dbg)
     );
 
     rifl_scramble_cntrl #(

@@ -122,7 +122,23 @@ module RIFL #
 //  k=3 words the merge took from the lane
 //Up to four lanes; unused lanes read zero.
     input logic word_cnt_clr,
-    output logic [511:0] lane_word_cnt_dbg
+    output logic [511:0] lane_word_cnt_dbg,
+//receive check before user traffic (coreRev 39, 2026-10-20), all on init_clk (rifl_rx_qualify.sv):
+//  rx_qual_en       : level.  1 = after every reset, and again whenever a lane's up flag has dropped,
+//                     each lane's transmitter keeps telling the far end that this receiver is not
+//                     ready (pause frames), so neither end sends user data, until a window with no
+//                     bad received frame has passed; a bad frame in the window requests one receive
+//                     realignment (the same run gt_realign_req starts) and the check starts again.
+//                     0 = no gating and no requests (the coreRev 38 behaviour).
+//  rx_qual_win_log2 : level.  The window is 2^rx_qual_win_log2 management clocks; values below 12 read
+//                     as 12.
+//  rx_qual_status   : {gate open, state[2:0], lanes with bad frames in the last failed window[3:0],
+//                      realignments[7:0], restarts[7:0], gate openings[7:0]}; counters saturate and are
+//                     cleared by the core reset.  State 0 waiting for every lane up and the alignment
+//                     done, 1 settling, 2 watching, 3 realigning, 4 open, 7 off.
+    input logic rx_qual_en,
+    input logic [4:0] rx_qual_win_log2,
+    output logic [31:0] rx_qual_status
 );
     localparam int CRC_WIDTH = 12;
     localparam int CRC_POLY = 12'h02f;
@@ -270,6 +286,29 @@ module RIFL #
     logic rifl_core_rx_tvalid[N_BOUNDING_GRP-1:0];
     logic rifl_core_rx_tready[N_BOUNDING_GRP-1:0];
 
+//receive check before user traffic (coreRev 39)
+    logic [CHANNEL_PER_GRP-1:0] qual_bad_core[N_BOUNDING_GRP-1:0];
+    logic [N_CHANNEL-1:0] qual_bad;          //per-lane bad-frame levels, rx_gt_clk
+    logic [N_CHANNEL-1:0] qual_bad_init;     //the same on init_clk
+    logic [N_CHANNEL-1:0] qual_up_init;      //per-lane up flags on init_clk
+    logic qual_cal_init;                     //alignment helper done on init_clk
+    logic qual_realign_req;                  //the check's realignment request (init_clk)
+    logic qual_gate_open;                    //1 = user data may flow (init_clk)
+    logic qual_aligning;                     //1 from a request until its hold-off has expired (init_clk)
+    logic qual_gate_tx;                      //qual_gate_open on tx_frame_clk
+    logic gt_realign_req_any;                //software request OR the check's request
+    //the check's timers; SIM_SPEED_UP, the IP's own simulation switch (see rx_up_detector), shortens
+    //them for the two-core bench
+`ifdef SIM_SPEED_UP
+    localparam int QUAL_SETTLE_LOG2  = 8;
+    localparam int QUAL_HOLDOFF_LOG2 = 11;
+    localparam int QUAL_MIN_WIN_LOG2 = 8;
+`else
+    localparam int QUAL_SETTLE_LOG2  = 14;
+    localparam int QUAL_HOLDOFF_LOG2 = 20;
+    localparam int QUAL_MIN_WIN_LOG2 = 12;
+`endif
+
 //compensate
     logic clock_active;
     logic far_end_up;              // far-end link-up (= &rx_up); telemetry re-arm source, binds via .*
@@ -361,15 +400,75 @@ module RIFL #
         .cdr_lock_lanes    (gt_cdrlock_dbg),
         .phaligndone_lanes (gt_phaligndone_dbg),
         .cal_retrig_en     (gt_cal_retrig_en),
-        .realign_req       (gt_realign_req),
+        .realign_req       (gt_realign_req_any),
         .rx_reset_req      (gt_rxreset_req),
         .rx_up_lanes       (rx_up),
         .bringup_v2_en     (gt_bringup_v2_en),
-        .bringup_flap_en   (gt_bringup_flap_en),
+        //the bring-up controller's intermittent-loss trigger is disarmed while the receive check's own
+        //realignment and its hold-off are in progress, so the check's realignments never count as
+        //losses; disarming clears the controller's count, so it re-arms clean.  Losses at any other
+        //time still reach it.
+        .bringup_flap_en   (gt_bringup_flap_en & ~qual_aligning),
         .bringup_status    (gt_bringup_status),
         .bringup_status2   (gt_bringup_status2)
     );
-    
+
+//receive check before user traffic (coreRev 39, rifl_rx_qualify.sv).  Its inputs are brought onto
+//init_clk with the house synchronizer, whose first stage the IP's blanket false path already covers:
+//the per-lane up flags (tx_frame_clk), the per-lane bad-frame levels (rx_gt_clk) and the alignment
+//helper's done (gt_cal_dbg[0], receive user clock).
+    sync_signle_bit #(.SIZE(N_CHANNEL)) sync_qual_up (
+        .clk_in  (1'b0),
+        .clk_out (init_clk),
+        .rst     (init_rst),
+        .din     (rx_up),
+        .dout    (qual_up_init)
+    );
+    sync_signle_bit #(.SIZE(N_CHANNEL)) sync_qual_bad (
+        .clk_in  (1'b0),
+        .clk_out (init_clk),
+        .rst     (init_rst),
+        .din     (qual_bad),
+        .dout    (qual_bad_init)
+    );
+    sync_signle_bit sync_qual_cal (
+        .clk_in  (1'b0),
+        .clk_out (init_clk),
+        .rst     (init_rst),
+        .din     (gt_cal_dbg[0]),
+        .dout    (qual_cal_init)
+    );
+    rifl_rx_qualify #(
+        .N_LANE       (N_CHANNEL),
+        .SETTLE_LOG2  (QUAL_SETTLE_LOG2),
+        .HOLDOFF_LOG2 (QUAL_HOLDOFF_LOG2),
+        .MIN_WIN_LOG2 (QUAL_MIN_WIN_LOG2)
+    ) u_rx_qualify (
+        .clk         (init_clk),
+        .rst         (init_rst),
+        .en          (rx_qual_en),
+        .win_log2    (rx_qual_win_log2),
+        .up_i        (qual_up_init),
+        .cal_done_i  (qual_cal_init),
+        .bad_i       (qual_bad_init),
+        .realign_o   (qual_realign_req),
+        .gate_open_o (qual_gate_open),
+        .aligning_o  (qual_aligning),
+        .status_o    (rx_qual_status)
+    );
+    //one request line into the wrapper, which acts on each rising edge
+    assign gt_realign_req_any = gt_realign_req | qual_realign_req;
+    //the gate into the transmit frame domain.  Cleared by the core reset, so every transmitter starts
+    //gated; with the check disabled it opens two frame clocks after the reset, while the lanes are
+    //still down anyway.
+    sync_signle_bit sync_qual_gate (
+        .clk_in  (1'b0),
+        .clk_out (tx_frame_clk),
+        .rst     (rst),
+        .din     (qual_gate_open),
+        .dout    (qual_gate_tx)
+    );
+
     logic tx_clr_sync;
     logic tx_ce_sync;
     clock_buffer #(
@@ -643,7 +742,9 @@ module RIFL #
             .word_cnt_clr_frame    (word_clr_frame),
             .word_cnt_clr_rx       (word_clr_rx),
             .word_sent_cnt         (word_sent_core[i]),
-            .word_acc_cnt          (word_acc_core[i])
+            .word_acc_cnt          (word_acc_core[i]),
+            .tx_gate_open          (qual_gate_tx),
+            .qual_bad              (qual_bad_core[i])
         );
     end
 
@@ -737,6 +838,7 @@ module RIFL #
             assign rx_retrans_request[i*CHANNEL_PER_GRP+j] = rx_retrans_request_core[i][j];
             assign local_fc[i*CHANNEL_PER_GRP+j] = local_fc_core[i][j];
             assign remote_fc[i*CHANNEL_PER_GRP+j] = remote_fc_core[i][j];
+            assign qual_bad[i*CHANNEL_PER_GRP+j] = qual_bad_core[i][j];
         end
     end
 

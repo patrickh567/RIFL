@@ -86,7 +86,13 @@ module rifl_core #
     input logic word_cnt_clr_frame,   //clear level, synchronized into tx_frame_clk
     input logic word_cnt_clr_rx,      //clear level, synchronized into rx_gt_clk
     output logic [31:0] word_sent_cnt[N_CHANNEL-1:0],
-    output logic [31:0] word_acc_cnt[N_CHANNEL-1:0]
+    output logic [31:0] word_acc_cnt[N_CHANNEL-1:0],
+    //receive check before user traffic (coreRev 39, rifl_rx_qualify.sv):
+    //  tx_gate_open : tx_frame_clk level; while low every lane transmitter is told its receiver is not
+    //                 up, so it sends pause frames and the far end sends idle frames, no user data
+    //  qual_bad     : per channel, bad-frame level from the frame checker (rx_gt_clk domain)
+    input logic tx_gate_open,
+    output logic [N_CHANNEL-1:0] qual_bad
 );
 //tx
     logic [PAYLOAD_WIDTH-1:0] tx_lane_tdata[N_CHANNEL-1:0];
@@ -146,7 +152,7 @@ module rifl_core #
             .tx_lane_tvalid   (tx_lane_tvalid[i]),
             .tx_lane_tready   (tx_lane_tready[i]),
             .clk_cnt          (clk_cnt),
-            .rx_up            (&rx_up),
+            .rx_up            (&rx_up & tx_gate_open),
             .rx_error         (rx_error[i]),
             .pause_req        (rx_pause_request[i]),
             .retrans_req      (rx_retrans_request[i]),
@@ -197,7 +203,8 @@ module rifl_core #
             .gb_mm_dbg      (gb_mm_dbg[i]),
             .tap2_dbg       (tap2_dbg[i]),
             .word_cnt_clr_rx(word_cnt_clr_rx),
-            .word_acc_cnt   (word_acc_cnt[i])
+            .word_acc_cnt   (word_acc_cnt[i]),
+            .qual_bad_dbg   (qual_bad[i])
         );
         //a word is sent for the first time exactly when the lane transmitter accepts it: the
         //transmitter is ready only in its normal state, and that is the cycle it stores the word
