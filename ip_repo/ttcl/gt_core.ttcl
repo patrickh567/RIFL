@@ -84,7 +84,11 @@ module rifl_gt_wrapper # (
     input logic bringup_v2_en,                 // CSR level (init_clk)
     input logic bringup_flap_en,               // CSR level (init_clk): arm the intermittent-loss trigger (coreRev 30)
     output logic [31:0] bringup_status,        // init_clk
-    output logic [31:0] bringup_status2        // init_clk: {flap_trig[7:0], loss_trig[7:0], and_falls[15:0]}
+    output logic [31:0] bringup_status2,       // init_clk: {flap_trig[7:0], loss_trig[7:0], and_falls[15:0]}
+//realignment after every reset (coreRev 40): the controller requests one alignment run after each of
+//its own bring-ups and after each partner reset it sees in GOOD (rifl_bringup_ctrl.sv rule 8)
+    input logic bringup_realign_en,            // CSR level (init_clk): 1 = on
+    output logic [31:0] bringup_status3        // init_clk: the controller's third status word
 );
 //clks
     localparam int MASTER_CHAN_IDX = N_CHANNEL == 1 ? 0 : N_CHANNEL/2-1;
@@ -156,6 +160,7 @@ module rifl_gt_wrapper # (
     //bring-up v2 supersedes the legacy 42 ms retry when enabled (both are init_clk).  The software
     //receive reset (coreRev 38) is added on top of either; all three are init_clk pulses.
     logic bringup_rx_dp_reset, bringup_helper_hold, helper_hold_rxsync;
+    logic bringup_realign;      //the controller's alignment-run request pulse (coreRev 40), init_clk
     logic sw_rx_dp_reset = 1'b0, sw_rx_hold = 1'b0;
     assign rst_rx_datapath_gt = (bringup_v2_en ? bringup_rx_dp_reset : rst_rx_datapath_legacy) | sw_rx_dp_reset;
 
@@ -259,6 +264,8 @@ module rifl_gt_wrapper # (
     //bring-up controller enables.  A request while the helper is held in reset is
     //dropped; the helper's done count shows whether a run happened.  The two start
     //sources are combined in one register so the synchronizer sees a single flop.
+    //coreRev 40: the bring-up controller's request pulse starts the same level; it
+    //requests only with the helper released and its done high.
     logic realign_req_d = 1'b0;
     logic [6:0] realign_cnt = '0;
     logic start_req_r = 1'b0;
@@ -266,7 +273,7 @@ module rifl_gt_wrapper # (
         realign_req_d <= realign_req;
         if (gt_init_rst)
             realign_cnt <= '0;
-        else if (realign_req & ~realign_req_d)
+        else if ((realign_req & ~realign_req_d) | bringup_realign)
             realign_cnt <= 7'd64;
         else if (|realign_cnt)
             realign_cnt <= realign_cnt - 7'd1;
@@ -371,6 +378,9 @@ module rifl_gt_wrapper # (
         .din     (hold_req_r),
         .dout    (helper_hold_rxsync)
     );
+    //realignment after every reset (coreRev 40): ext_req_i is every software or receive-check
+    //request (the rising edge the start logic above acts on), so the controller can tell a run's
+    //own disturbance from a partner reset; realign_o joins the start logic above.  All init_clk.
     rifl_bringup_ctrl #(
         .N_LANE     (N_CHANNEL),
         .MASTER_IDX (MASTER_CHAN_IDX)
@@ -379,13 +389,17 @@ module rifl_gt_wrapper # (
         .rst           (gt_init_rst),
         .en            (bringup_v2_en),
         .flap_en       (bringup_flap_en),
+        .realign_en    (bringup_realign_en),
+        .ext_req_i     (realign_req & ~realign_req_d),
         .rst_rx_done_i (rst_rx_done_init),
         .cal_done_i    (cal_done_init),
         .up_i          (rx_up_init),
         .rx_dp_reset_o (bringup_rx_dp_reset),
         .helper_hold_o (bringup_helper_hold),
+        .realign_o     (bringup_realign),
         .status_o      (bringup_status),
-        .status2_o     (bringup_status2)
+        .status2_o     (bringup_status2),
+        .status3_o     (bringup_status3)
     );
 
 endmodule

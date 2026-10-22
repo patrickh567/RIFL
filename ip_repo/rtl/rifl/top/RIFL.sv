@@ -99,6 +99,17 @@ module RIFL #
 //bring-up v3 (coreRev 30): intermittent-loss trigger enable + second status word
     input logic gt_bringup_flap_en,
     output logic [31:0] gt_bringup_status2,
+//realignment after every reset (coreRev 40, 2026-10-22), init_clk (rifl_bringup_ctrl.sv rule 8):
+//  gt_bringup_realign_en : level.  1 = the bring-up controller requests one receive alignment run (the run
+//                          gt_realign_req starts; nothing is reset) after each of its own bring-ups and after
+//                          each partner reset it sees in GOOD (a fall of the master lane's up flag while no
+//                          run is in progress), and returns to GOOD only after the run and a second check,
+//                          so the receive check holds user data meanwhile.  0 = the coreRev 39 behaviour.
+//  gt_bringup_status3    : {enable, run in progress, run time-outs[1:0], requests that started no run[3:0],
+//                          master falls ignored during a run[7:0], realignments after a partner reset[7:0],
+//                          realignments after a bring-up[7:0]}; counters saturate, cleared by the link reset.
+    input logic gt_bringup_realign_en,
+    output logic [31:0] gt_bringup_status3,
 //receive realignment from software and per-lane CDR lock (coreRev 38, 2026-10-19)
 //  gt_realign_req : init_clk level; each rising edge starts one receive alignment run on this
 //                   link's four lanes through the transceiver wizard's alignment start input.
@@ -412,7 +423,9 @@ module RIFL #
         //time still reach it.
         .bringup_flap_en   (gt_bringup_flap_en & ~qual_aligning),
         .bringup_status    (gt_bringup_status),
-        .bringup_status2   (gt_bringup_status2)
+        .bringup_status2   (gt_bringup_status2),
+        .bringup_realign_en(gt_bringup_realign_en),
+        .bringup_status3   (gt_bringup_status3)
     );
 
 //receive check before user traffic (coreRev 39, rifl_rx_qualify.sv).  Its inputs are brought onto
@@ -464,6 +477,8 @@ module RIFL #
     //the check waits while the bring-up controller is enabled (status bit 23) and not in its GOOD
     //state (status [3:0] = 8): the controller's own check needs every lane up continuously, and a
     //realignment inside it could make it reset the receive side.  Both on init_clk, no crossing.
+    //coreRev 40: the controller's realignment after a reset (states 10-12) is not GOOD either, so
+    //user data stays held until it is over.
     assign qual_ctl_busy = gt_bringup_status[23] & (gt_bringup_status[3:0] != 4'd8);
     //the gate into the transmit frame domain.  Cleared by the core reset, so every transmitter starts
     //gated; with the check disabled it opens two frame clocks after the reset, while the lanes are
