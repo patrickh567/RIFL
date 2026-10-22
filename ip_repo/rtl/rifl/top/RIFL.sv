@@ -110,6 +110,13 @@ module RIFL #
 //                          realignments after a bring-up[7:0]}; counters saturate, cleared by the link reset.
     input logic gt_bringup_realign_en,
     output logic [31:0] gt_bringup_status3,
+//transmitters silent while the link is held in reset (coreRev 41, 2026-10-22), init_clk level:
+//  gt_hold_txidle_en : 1 = while this link's reset (gt_rst) is held, every lane's transmitter is in electrical
+//                      idle, so the partner's receiver sees no signal for the whole hold, as with a partner that
+//                      is reset, unconfigured or powered down; 0 = the coreRev 40 behaviour, where the
+//                      transmitters keep sending the core's pause frames until the transceiver's own reset
+//                      after the release.
+    input logic gt_hold_txidle_en,
 //receive realignment from software and per-lane CDR lock (coreRev 38, 2026-10-19)
 //  gt_realign_req : init_clk level; each rising edge starts one receive alignment run on this
 //                   link's four lanes through the transceiver wizard's alignment start input.
@@ -425,7 +432,8 @@ module RIFL #
         .bringup_status    (gt_bringup_status),
         .bringup_status2   (gt_bringup_status2),
         .bringup_realign_en(gt_bringup_realign_en),
-        .bringup_status3   (gt_bringup_status3)
+        .bringup_status3   (gt_bringup_status3),
+        .hold_txidle_en    (gt_hold_txidle_en)
     );
 
 //receive check before user traffic (coreRev 39, rifl_rx_qualify.sv).  Its inputs are brought onto

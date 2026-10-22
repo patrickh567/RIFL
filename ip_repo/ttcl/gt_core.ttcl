@@ -88,7 +88,9 @@ module rifl_gt_wrapper # (
 //realignment after every reset (coreRev 40): the controller requests one alignment run after each of
 //its own bring-ups and after each partner reset it sees in GOOD (rifl_bringup_ctrl.sv rule 8)
     input logic bringup_realign_en,            // CSR level (init_clk): 1 = on
-    output logic [31:0] bringup_status3        // init_clk: the controller's third status word
+    output logic [31:0] bringup_status3,       // init_clk: the controller's third status word
+//transmitters silent while the link is held in reset (coreRev 41): see the idle crossing below
+    input logic hold_txidle_en                 // CSR level (init_clk): 1 = on
 );
 //clks
     localparam int MASTER_CHAN_IDX = N_CHANNEL == 1 ? 0 : N_CHANNEL/2-1;
@@ -113,6 +115,7 @@ module rifl_gt_wrapper # (
     logic cdr_stable_gt;
     logic cal_start_user;
     logic cal_start_rxsync;     //declared before the gt_core instance that uses it
+    logic txidle_txsync;        //the same: transmit idle while the link is held (coreRev 41)
     logic [N_CHANNEL-1:0] txpmaresetdone_out;
     logic [N_CHANNEL-1:0] txprgdivresetdone_out;
     logic [N_CHANNEL-1:0] rxpmaresetdone_out;
@@ -191,6 +194,7 @@ module rifl_gt_wrapper # (
         .gtwiz_reset_tx_datapath_in              (1'b0),
         .gtwiz_reset_rx_pll_and_datapath_in      (1'b0),
         .gtwiz_reset_rx_datapath_in              (rst_rx_datapath_gt),
+        .txelecidle_in                           ({N_CHANNEL{txidle_txsync}}),
         .gtwiz_reset_rx_cdr_stable_out           (cdr_stable_gt),
         .rxcdrlock_out                           (cdr_lock_lanes),
         .rxphaligndone_out                       (phaligndone_lanes),
@@ -303,6 +307,26 @@ module rifl_gt_wrapper # (
         .cal_done_i  (cal_done_init),
         .link_good_i (rx_good_init_synced),
         .start_o     (cal_start_user)
+    );
+
+//transmitters silent while the link is held in reset (coreRev 41, project owner 2026-10-22): the link's
+//reset holds the wizard's reset sequencer, which only starts the transceiver reset after the release, so
+//the transmitters kept running through the hold and sent the core's pause frames; the partner never lost
+//its signal.  With hold_txidle_en high, every lane's transmitter is held in electrical idle (both pins at
+//common mode, no signal) for as long as the link's reset is held; at the release the idle ends within a
+//few transmit clocks and the transceiver's own reset follows.  The request is registered on init_clk and
+//crosses with the house sync cell (first stage covered by the IP's existing false paths); rst is tied off
+//for the same reason as sync_cal_start above.  The transmit idle input is synchronous to TXUSRCLK2.  The
+//cell's flops start at zero, so the transmitters are active from configuration until the first hold.
+    logic txidle_req_r = 1'b0;
+    always_ff @(posedge init_clk)
+        txidle_req_r <= hold_txidle_en & gt_init_rst;
+    sync_signle_bit sync_txidle (
+        .clk_in  (init_clk),
+        .clk_out (txusrclk2),
+        .rst     (1'b0),
+        .din     (txidle_req_r),
+        .dout    (txidle_txsync)
     );
 
 //bring-up v2 controller (init_clk).  Inputs are levels synchronised here with the
