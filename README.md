@@ -135,9 +135,9 @@ In Vivado, right-click the core and choose **Open IP Example Design**.
   bring-up, with the bring-up controller off: the controller's timers are 2.6 ms to tens of milliseconds,
   too long to simulate with transceiver models. The receive check stays on with a 2^8-clock window.
 - With Vivado 2019.1 and the tested configuration, the example project opens and both block designs validate
-  and generate. The hardware example was built for the test board and run there. That board's only
-  free-running clock is a 200 MHz oscillator, so the build replaced the example's management-clock input
-  buffer with a clocking wizard that divides it to 100 MHz. Routing missed timing by 28 ps; one post-route
+  and generate. The hardware example was built for the test board and run there. On that board the
+  management clock comes from a 200 MHz oscillator, so the build replaced the example's management-clock
+  input buffer with a clocking wizard that divides it to 100 MHz. Routing missed timing by 28 ps; one post-route
   pass of `phys_opt_design -directive AggressiveExplore` met it.
 - On the board, the link was up at the first status read after programming, and every traffic run passed:
   no mismatch, and every packet sent was received. Random sizes of 1 to 2,048 bytes ran three ways, 200,000
