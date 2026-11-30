@@ -138,8 +138,11 @@ In Vivado, right-click the core and choose **Open IP Example Design**.
   or run on a board.
 - In simulation, all lanes were up and ready for traffic after 42 µs of simulated time. The correctness test
   and all ten bandwidth and latency tests passed. The testbench reported 93.5 to 93.8 Gb/s and 102 to 105 ns
-  of latency from the transmit user port to the receive user port, with no fiber or cable in the loop. The bit-error tests at 10^-7 and 10^-6 passed. Simulation
-  ran at about 3.5 s of wall time per microsecond.
+  of latency from the transmit user port to the receive user port, with no fiber or cable in the loop. All
+  three bit-error tests passed. The 10^-5 test was run on its own: at that rate each lane saw 200 to 216
+  frame-check failures, every one resent, and the test takes about 1.1 ms of simulated time. The whole
+  testbench needs about 1.7 ms of simulated time; at about 3.5 s of wall time per simulated microsecond,
+  that is about 100 minutes.
 
 ## License
 
