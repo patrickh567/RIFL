@@ -134,9 +134,17 @@ In Vivado, right-click the core and choose **Open IP Example Design**.
   latency test for ten packet sizes, and a reliability test with injected bit errors. It runs the original
   bring-up, with the bring-up controller off: the controller's timers are 2.6 ms to tens of milliseconds,
   too long to simulate with transceiver models. The receive check stays on with a 2^8-clock window.
-- With Vivado 2019.1 and the tested configuration, the example project opens, both block designs validate
-  and generate, and the hardware design synthesizes. The hardware example has not been built to a bitstream
-  or run on a board.
+- With Vivado 2019.1 and the tested configuration, the example project opens and both block designs validate
+  and generate. The hardware example was built for the test board and run there. That board's only
+  free-running clock is a 200 MHz oscillator, so the build replaced the example's management-clock input
+  buffer with a clocking wizard that divides it to 100 MHz. Routing missed timing by 28 ps; one post-route
+  pass of `phys_opt_design -directive AggressiveExplore` met it.
+- On the board, the link was up at the first status read after programming, and every traffic run passed:
+  no mismatch, and every packet sent was received. Random sizes of 1 to 2,048 bytes ran three ways, 200,000
+  packets each: with no backpressure, at 92.35 Gb/s; with 30 percent backpressure; and with 60 percent idle
+  cycles and 30 percent backpressure. The ten fixed sizes of 30 to 300 bytes, 1,000,000 packets each, all ran
+  at 93.66 Gb/s, with 102.4 ns of latency at 30 bytes and 105.0 ns from 60 bytes up. After a full reset
+  through the example's reset controls, the link came back up and a random-size run passed.
 - In simulation, all lanes were up and ready for traffic after 42 µs of simulated time. The correctness test
   and all ten bandwidth and latency tests passed. The testbench reported 93.5 to 93.8 Gb/s and 102 to 105 ns
   of latency from the transmit user port to the receive user port, with no fiber or cable in the loop. All
