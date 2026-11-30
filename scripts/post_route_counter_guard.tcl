@@ -54,6 +54,9 @@
 # as Vivado scopes the core's own XDC, the whole-design multicycle statement count replaced by
 # per-group requirement checks, user-clock items required only where the core has a user-clock
 # counter, and a clock-buffer check added for the frame-domain reset.
+# 2026-11-29 negative test on the rev41 routed checkpoint: a false path on one counter transfer made
+# get_timing_paths return one transfer fewer, not the transfer with a False Path annotation, so it was
+# the instance-count comparison that caught it.  Keep both the count and the exception checks.
 
 # Evaluate a query with one core as the current instance, then return to the top in every case.
 proc rifl_guard_in {core script} {
