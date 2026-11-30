@@ -34,11 +34,12 @@ Measured on that board:
   received. Each direction carried 92.65 to 92.68 Gb/s of user data. For 64-beat packets that is the
   ceiling of a 4 x 25 Gb/s link, 92.66 Gb/s: 240 of every 256 bits carry data, one frame in 1,024 is an idle
   frame, and the last word of each packet is partly empty.
-- 256 resets in the reset order that used to fail, each followed by 10 s of traffic: all clean.
+- 256 resets in the reset order that used to fail, each followed by 10 s of traffic: all clean, on
+  coreRevision 41 and again on coreRevision 42.
 - 1,000 resets, each followed by 10 s of traffic: no frame-check failure, no wrong word, every word
   accounted for.
 
-The first two results are from coreRevision 41. The third is from coreRevision 40, before the silent
+The 60-minute run is from coreRevision 41 and the 1,000 resets from coreRevision 40, before the silent
 transmitters were added. coreRevision 42 changes the packaging and where the constraints live, not what the
 core does.
 
