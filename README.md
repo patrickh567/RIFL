@@ -153,6 +153,16 @@ In Vivado, right-click the core and choose **Open IP Example Design**.
   testbench needs about 1.7 ms of simulated time; at about 3.5 s of wall time per simulated microsecond,
   that is about 100 minutes.
 
+## Simulation
+
+`sim/` holds self-checking benches for the Vivado simulator. Six test parts of the core on their own: the
+width converters, the per-lane receive buffer, the bring-up controller, the calibration retrigger, the
+receive gearbox shadow and the debug pattern checker. A seventh joins two complete cores, with the
+transceivers left out, and runs traffic both ways in four scenarios: no fault, the receive check off, a
+damaged lane, and one end reset. With Vivado's settings sourced, `sim/run.sh` makes 12 runs, the receive
+buffer in three modes and the two-core bench in its four scenarios, and prints PASS or FAIL for each.
+With Vivado 2019.1 all 12 passed, in 449 s. `sim/README.md` describes each bench.
+
 ## License
 
 MIT; see [LICENSE.md](LICENSE.md). Original work copyright 2021 swift-link, author Qianfeng (Clark) Shen.
