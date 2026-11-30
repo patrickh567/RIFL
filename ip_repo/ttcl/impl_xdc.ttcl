@@ -126,7 +126,32 @@ set_multicycle_path -hold  -end <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATI
 set split_cap [get_pins -hier -filter {NAME =~ *u_fast2slow_buffer/m_axis*_reg*/D || NAME =~ *u_fast2slow_buffer/m_axis*_reg*/CE}]
 set_multicycle_path -setup -end <=: $USER_CLK_RATIO :> -from $tx_frame_clk -to $split_cap
 set_multicycle_path -hold  -end <=: [expr $USER_CLK_RATIO-1] :> -from $tx_frame_clk -to $split_cap
+# Transmit split buffers, WRITE side (moved 2026-11-29 from the bring-up design's xdc/impl.tcl,
+# where it was RIFL_XDC-11; the post-route check reports it under that tag).  The stored word and
+# its flag (int_tdata/int_tkeep/int_tlast and wr_flag, D and CE) load with the enable
+#   s_axis_tready & s_axis_tvalid & ((~m_axis_tready & m_axis_tvalid) | clk_cnt != SAMPLE_EDGE_IDX)
+# (fast2slow_buffer.sv), so the frame-side accept level matters only in the user cycle that ends on
+# the frame edge: the same full-period form as split_cap.  Without it these paths are checked at
+# one user period, which is stricter than the logic needs.
+set split_wr [get_pins -hier -filter {NAME =~ *u_tx_temporal_cb/*u_fast2slow_buffer/int_t*_reg*/D || NAME =~ *u_tx_temporal_cb/*u_fast2slow_buffer/int_t*_reg*/CE || NAME =~ *u_tx_temporal_cb/*u_fast2slow_buffer/wr_flag_reg*/D || NAME =~ *u_tx_temporal_cb/*u_fast2slow_buffer/wr_flag_reg*/CE}]
+set_multicycle_path -setup -end <=: $USER_CLK_RATIO :> -from $tx_frame_clk -to $split_wr
+set_multicycle_path -hold  -end <=: [expr $USER_CLK_RATIO-1] :> -from $tx_frame_clk -to $split_wr
 
+<: } :>
+# Reset nets kept off global clock buffers (moved 2026-11-29 from the bring-up design's
+# xdc/impl.tcl, where they were RIFL_XDC-7 and RIFL_XDC-10; the post-route check reports them under
+# those tags).  The tested image keeps the transmit frame-domain reset and the divide-by-one domain
+# resets on fabric routing; that was not shown to be necessary.  Each net is selected by its driver
+# pin, so synthesis net names and replicas do not matter: the last stage of the frame-domain reset
+# synchronizer, the output stage of each per-domain reset synchronizer, and each per-domain fan-out
+# register with all its replicas.
+# The property goes on every hierarchy level of each net (-segments), which includes the levels the
+# design-level version named.
+set rifl_fabric_rst_pins [get_pins -quiet -hier -filter {NAME =~ *u_rifl_rst_gen/u_sync_tx_frame/rst_meta_reg[3]*/Q || NAME =~ *u_sync_tx_gt_rst/arststages_ff_reg[3]*/Q || NAME =~ *u_sync_rx_gt_rst/arststages_ff_reg[3]*/Q || NAME =~ *tx_gt_rst_r_reg*/Q || NAME =~ *rx_gt_rst_r_reg*/Q}]
+set_property CLOCK_BUFFER_TYPE NONE [get_nets -quiet -segments -of_objects $rifl_fabric_rst_pins]
+<: if {$USER_CLK_RATIO != 1} { :>
+set rifl_fabric_usr_rst_pins [get_pins -quiet -hier -filter {NAME =~ *u_sync_tx_usr_rst/arststages_ff_reg[3]*/Q || NAME =~ *tx_usr_rst_r_reg*/Q}]
+set_property CLOCK_BUFFER_TYPE NONE [get_nets -quiet -segments -of_objects $rifl_fabric_usr_rst_pins]
 <: } :>
 #gray-coded CDC buses: bound the inter-bit arrival skew to < one source clock period so
 #at most one bit is in transition at any destination sampling edge (the gray-coherency
