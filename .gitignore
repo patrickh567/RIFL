@@ -21,3 +21,5 @@ vivado_pid*.zip
 *.gen/
 .ipcache/
 __pycache__/
+# sim/run.sh work area: compiled snapshots, generated sources and logs
+sim/work/
