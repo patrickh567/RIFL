@@ -21,6 +21,11 @@ proc create_sim_bd {rifl_config project_dir project_name} {
     set init_freq [expr int([dic get ${rifl_config} CONFIG.INIT_FREQ]*10**6)]
 
     dict set rifl_config CONFIG.ERROR_INJ 1
+    #The simulation shows the debug and control ports so it can set the bring-up below: the bring-up
+    #controller's timers (2.6 ms to tens of ms) are not shortened by SIM_SPEED_UP, which is too long to
+    #simulate with transceiver models, so the controller is off here and the original bring-up runs.
+    #A synthesized example keeps the IP defaults, which turn the controller on.
+    dict set rifl_config CONFIG.DEBUG_PORTS 1
 
     #RIFL
     set RIFL [ addip RIFL RIFL_0 ]
@@ -66,7 +71,38 @@ proc create_sim_bd {rifl_config project_dir project_name} {
         CONFIG.CONST_VAL "b$code" \
         CONFIG.CONST_WIDTH $code_width \
     ] $gt_loopback_code
-    
+    #bring-up for simulation: controller, its rerun on repeated drops and its realignment after
+    #every reset off; receive check before user traffic on, with a 2^8-clock window (the shortest
+    #it accepts under SIM_SPEED_UP); transmitters silent while the core is held in reset;
+    #no software requests
+    set sim_zero [ addip xlconstant sim_zero ]
+    set_property -dict [ list \
+        CONFIG.CONST_VAL {0} \
+        CONFIG.CONST_WIDTH {1} \
+    ] $sim_zero
+    set sim_one [ addip xlconstant sim_one ]
+    set_property -dict [ list \
+        CONFIG.CONST_VAL {1} \
+        CONFIG.CONST_WIDTH {1} \
+    ] $sim_one
+    set sim_qual_win [ addip xlconstant sim_qual_win ]
+    set_property -dict [ list \
+        CONFIG.CONST_VAL {8} \
+        CONFIG.CONST_WIDTH {5} \
+    ] $sim_qual_win
+    connect_bd_net [get_bd_pins sim_zero/dout] \
+                    [get_bd_pins RIFL_0/gt_bringup_v2_en] \
+                    [get_bd_pins RIFL_0/gt_bringup_flap_en] \
+                    [get_bd_pins RIFL_0/gt_bringup_realign_en] \
+                    [get_bd_pins RIFL_0/gt_cal_retrig_en] \
+                    [get_bd_pins RIFL_0/gt_realign_req] \
+                    [get_bd_pins RIFL_0/gt_rxreset_req] \
+                    [get_bd_pins RIFL_0/word_cnt_clr]
+    connect_bd_net [get_bd_pins sim_one/dout] \
+                    [get_bd_pins RIFL_0/rx_qual_en] \
+                    [get_bd_pins RIFL_0/gt_hold_txidle_en]
+    connect_bd_net [get_bd_pins sim_qual_win/dout] [get_bd_pins RIFL_0/rx_qual_win_log2]
+
     # external ports
     make_bd_pins_external [get_bd_pins RIFL_0/init_clk] -name init_clk
     make_bd_pins_external [get_bd_pins RIFL_0/rst] -name rifl_rst
