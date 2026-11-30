@@ -1,0 +1,23 @@
+# Vivado and simulator output.  Nothing generated belongs in this repository: the transceiver
+# sub-core, the constraint files and the wrappers are generated from ip_repo/ when a design
+# configures the core.
+*.jou
+*.log
+*.str
+*.pb
+*.wdb
+*.backup.*
+*.dcp
+*.bit
+.Xil/
+xsim.dir/
+webtalk*
+vivado_pid*.zip
+*.cache/
+*.hw/
+*.ip_user_files/
+*.runs/
+*.sim/
+*.gen/
+.ipcache/
+__pycache__/
