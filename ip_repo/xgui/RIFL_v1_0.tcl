@@ -36,6 +36,14 @@ proc init_gui {IPINST} {
     ipgui::add_param $IPINST -name "GT_REF_FREQ" -parent ${GT_Configurations}
     ipgui::add_param $IPINST -name "INIT_FREQ" -parent ${GT_Configurations}
 
+    #Adding Group
+    set Optional_Ports [ipgui::add_group $IPINST -name "Optional Ports" -parent ${Page_0}]
+    set_property tooltip {Ports beyond the original RIFL interface, which is always present. Hidden inputs are tied inside the core to the tested settings.} ${Optional_Ports}
+    set STATUS_PORTS [ipgui::add_param $IPINST -name "STATUS_PORTS" -parent ${Optional_Ports} -widget comboBox]
+    set_property tooltip {Adds the bring-up controller status words, the receive check status word, the clock-compensation telemetry and the per-lane receive-buffer overflow flags.} ${STATUS_PORTS}
+    set DEBUG_PORTS [ipgui::add_param $IPINST -name "DEBUG_PORTS" -parent ${Optional_Ports} -widget comboBox]
+    set_property tooltip {Adds the debug outputs (datapath taps, per-lane word counters, transceiver lock, alignment and calibration flags) and the control inputs (bring-up switches, receive check window, software realignment and receive-reset requests, word-counter clear, calibration retrigger). While hidden, every bring-up switch is on, the receive check window is 2^24 clocks and no request is made.} ${DEBUG_PORTS}
+
     #Adding Page
     set Error_Injection [ipgui::add_page $IPINST -name "Error Injection"]
     set_property tooltip {Error Injection} ${Error_Injection}
