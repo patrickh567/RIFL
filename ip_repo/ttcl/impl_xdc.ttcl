@@ -65,7 +65,7 @@ set_false_path -from [get_pins -hier -filter {NAME =~ *u_rx_clock_buffer/usrclk_
 # THESE NUMBERS ASSUME the counter hop (*clock_counter/slow_flag_reg -> fast_flag*)
 # keeps DEFAULT single-cycle timing.  Never false_path it or put a datapath_only
 # max_delay on it: that removes the hold check that fixes the counter phase.
-# script/post_route_counter_guard.tcl verifies this after route.
+# scripts/post_route_counter_guard.tcl, in this core's repository, verifies this after route.
 # Everything else between the domains (the counter hop itself, event-capture
 # samplers, debug monitors) falls to default single-cycle timing on purpose.
 # ---------------------------------------------------------------------------
@@ -126,8 +126,8 @@ set_multicycle_path -hold  -end <=: [expr {$USER_CLK_RATIO >= 4 ? $USER_CLK_RATI
 set split_cap [get_pins -hier -filter {NAME =~ *u_fast2slow_buffer/m_axis*_reg*/D || NAME =~ *u_fast2slow_buffer/m_axis*_reg*/CE}]
 set_multicycle_path -setup -end <=: $USER_CLK_RATIO :> -from $tx_frame_clk -to $split_cap
 set_multicycle_path -hold  -end <=: [expr $USER_CLK_RATIO-1] :> -from $tx_frame_clk -to $split_cap
-# Transmit split buffers, WRITE side (moved 2026-11-29 from the bring-up design's xdc/impl.tcl,
-# where it was RIFL_XDC-11; the post-route check reports it under that tag).  The stored word and
+# Transmit split buffers, WRITE side (RIFL_XDC-11, moved here 2026-11-29 from the bring-up design's
+# constraints; the post-route check reports it under that tag).  The stored word and
 # its flag (int_tdata/int_tkeep/int_tlast and wr_flag, D and CE) load with the enable
 #   s_axis_tready & s_axis_tvalid & ((~m_axis_tready & m_axis_tvalid) | clk_cnt != SAMPLE_EDGE_IDX)
 # (fast2slow_buffer.sv), so the frame-side accept level matters only in the user cycle that ends on
@@ -138,9 +138,8 @@ set_multicycle_path -setup -end <=: $USER_CLK_RATIO :> -from $tx_frame_clk -to $
 set_multicycle_path -hold  -end <=: [expr $USER_CLK_RATIO-1] :> -from $tx_frame_clk -to $split_wr
 
 <: } :>
-# Reset nets kept off global clock buffers (moved 2026-11-29 from the bring-up design's
-# xdc/impl.tcl, where they were RIFL_XDC-7 and RIFL_XDC-10; the post-route check reports them under
-# those tags).  The tested image keeps the transmit frame-domain reset and the divide-by-one domain
+# Reset nets kept off global clock buffers (RIFL_XDC-7 and RIFL_XDC-10, moved here 2026-11-29 from the
+# bring-up design's constraints; the post-route check reports them under those tags).  The tested image keeps the transmit frame-domain reset and the divide-by-one domain
 # resets on fabric routing; that was not shown to be necessary.  Each net is selected by its driver
 # pin, so synthesis net names and replicas do not matter: the last stage of the frame-domain reset
 # synchronizer, the output stage of each per-domain reset synchronizer, and each per-domain fan-out

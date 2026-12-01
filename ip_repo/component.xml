@@ -2493,7 +2493,7 @@
         <xilinx:xpmLibrary>XPM_MEMORY</xilinx:xpmLibrary>
       </xilinx:xpmLibraries>
       <xilinx:vendorDisplayName>clarkshen.com</xilinx:vendorDisplayName>
-      <xilinx:coreRevision>42</xilinx:coreRevision>
+      <xilinx:coreRevision>43</xilinx:coreRevision>
       <xilinx:coreCreationDateTime>2021-04-30T01:03:10Z</xilinx:coreCreationDateTime>
     </xilinx:coreExtensions>
     <xilinx:packagingInfo>

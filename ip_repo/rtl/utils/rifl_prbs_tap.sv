@@ -24,7 +24,7 @@
 //
 // The tap is a pure monitor: it must never backpressure.  rx_axis_conv in the
 // widening direction keeps s_axis_tready high when its consumer is always
-// ready (validated in tb/tb_prbs_tap.sv); a miss flag guards the claim.
+// ready (validated in sim/unit/tb_prbs_tap.sv); a miss flag guards the claim.
 //
 // Outputs are quasi-static (saturating count + first-error position): safe
 // to sample across domains with a plain array synchronizer.
