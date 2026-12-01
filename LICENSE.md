@@ -1,8 +1,6 @@
 MIT License
 
-Author: Qianfeng (Clark) Shen; Contact: qianfeng.shen@gmail.com
-
-Copyright (c) 2021 swift-link
+Copyright (c) 2021 swift-link, author Qianfeng (Clark) Shen
 Copyright (c) 2026 Patrick
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
