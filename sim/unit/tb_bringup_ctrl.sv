@@ -125,8 +125,9 @@ module tb_bringup_ctrl;
 `ifdef EQUIV_V39
     // ---- lockstep comparison with the coreRev 39 controller, from the start until realign_en is first
     // set: same inputs, every output compared every cycle.  Compile the coreRev 39 controller (last changed
-    // in rifl_bringup commit fec87c4, where the core lives under common/RIFL) renamed:
-    //   git show fec87c4:common/RIFL/ip_repo/rtl/utils/rifl_bringup_ctrl.sv |
+    // in commit e97ff83 of github.com/patrickh567/RIFL, which is fec87c4 in the bring-up repository, where
+    // the core lives under common/RIFL) renamed:
+    //   git show e97ff83:ip_repo/rtl/utils/rifl_bringup_ctrl.sv |
     //     sed 's/^module rifl_bringup_ctrl /module rifl_bringup_ctrl_v39 /' > rifl_bringup_ctrl_v39.sv
     //   xvlog -sv -d EQUIV_V39 rifl_bringup_ctrl_v39.sv <controller> tb_bringup_ctrl.sv ----
     logic dp_v39, hold_v39; logic [31:0] st_v39, st2_v39;
