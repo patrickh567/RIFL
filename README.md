@@ -181,26 +181,6 @@ damaged lane, and one end reset. With Vivado's settings sourced, `sim/run.sh` ma
 buffer in three modes and the two-core bench in its four scenarios, and prints PASS or FAIL for each.
 With Vivado 2019.1 all 12 passed, in 449 s. `sim/README.md` describes each bench.
 
-## Known limits
-
-- Tested on one board, where each link joins two transceiver quads of the same FPGA over fiber. Not tested
-  between two boards, or in any configuration other than the one above, and only with Vivado 2019.1.
-- Latency was measured on hardware only in the example's near-end loopback, from the transmit user port to
-  the receive user port: 102.4 to 105.0 ns.
-- The transmit path is 5.12 ns longer than it needs to be: the transmit width converter takes its word two
-  user clock periods later than necessary. A fix, which moves the load timing of both width converters, is
-  designed but not applied.
-- After the far end returns from a reset, the bring-up controller can skip its own receive alignment when
-  the receive check already ran one during the far end's restart. In 256 resets of the reset order that
-  showed this, it did not occur on coreRevision 41 or 42.
-- The resend window is sized from the maximum cable length setting, assuming 80 ns of transceiver latency
-  each way and 3.34 ns per meter, the speed of light in a vacuum. Signals in fiber or copper travel about a
-  third slower, so set it above the real length. Only a 20 m setting was tested.
-
-## Changes
-
-[CHANGELOG.md](CHANGELOG.md) lists the changes from upstream by core revision.
-
 ## License
 
 MIT; see [LICENSE.md](LICENSE.md). Original work copyright 2021 swift-link, author Qianfeng (Clark) Shen.
