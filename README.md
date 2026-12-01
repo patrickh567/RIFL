@@ -41,7 +41,7 @@ Measured on that board:
 
 The 60-minute run is from coreRevision 41 and the 1,000 resets from coreRevision 40, before the silent
 transmitters were added. coreRevision 42 changes the packaging and where the constraints live, not what the
-core does.
+core does, and coreRevision 43 changes only comments.
 
 ## Quick start
 
@@ -55,6 +55,9 @@ core does.
 2. Create the core, **RIFL** in the catalog, and set the transceiver type and the number of lanes first. The
    list of transceiver locations depends on them. Then set the locations, the line rate, the reference and
    management clock frequencies, the frame and user widths, and the maximum cable length in meters.
+
+   The core keeps upstream's identity, `clarkshen.com:user:RIFL:1.0`, at a higher core revision, so Vivado
+   shows it as a newer revision of upstream's core.
 
 3. Connect it:
 
@@ -70,7 +73,22 @@ core does.
    | `s_axis`, `m_axis` | AXI4-Stream transmit and receive on `usr_clk`, with `tkeep` and `tlast` |
    | `rifl_stat` | per-lane status: up, aligned, error, transmitter state, flow control and resend requests. Optional to connect |
 
-4. Add the post-route check to every implementation run that contains the core:
+4. Constrain the two clock inputs in your design's constraints. The core's own clock definitions apply only
+   to its out-of-context synthesis. Place the reference clock on the reference clock pins of a quad that
+   serves your transceiver locations, and create its clock at the reference frequency. Create a clock on the
+   management clock's input as well, unless it comes from an MMCM or PLL in your design:
+
+   ```tcl
+   set_property PACKAGE_PIN <P pin> [get_ports <reference clock P port>]
+   set_property PACKAGE_PIN <N pin> [get_ports <reference clock N port>]
+   create_clock -period <reference clock period, ns> [get_ports <reference clock P port>]
+   create_clock -period <management clock period, ns> [get_ports <management clock port>]
+   ```
+
+   The example design's `example.xdc` does both, and works out the reference clock pins from the configured
+   transceiver locations.
+
+5. Add the post-route check to every implementation run that contains the core:
 
    ```tcl
    set_property STEPS.ROUTE_DESIGN.TCL.POST [file normalize <this repository>/scripts/post_route_counter_guard.tcl] [get_runs impl_1]
@@ -82,7 +100,7 @@ core does.
    separates the core's own clocks. It also confirms that the core's constraints took effect. It reads timing
    only and changes nothing.
 
-5. Nothing else to set: the package declares the XPM libraries the core uses.
+6. Nothing else to set: the package declares the XPM libraries the core uses.
 
 The core's user-clock logic runs at 390.625 MHz. On the tested device each core, with everything attached to
 it, was kept in its own placement region next to its transceiver quad.
@@ -162,6 +180,26 @@ transceivers left out, and runs traffic both ways in four scenarios: no fault, t
 damaged lane, and one end reset. With Vivado's settings sourced, `sim/run.sh` makes 12 runs, the receive
 buffer in three modes and the two-core bench in its four scenarios, and prints PASS or FAIL for each.
 With Vivado 2019.1 all 12 passed, in 449 s. `sim/README.md` describes each bench.
+
+## Known limits
+
+- Tested on one board, where each link joins two transceiver quads of the same FPGA over fiber. Not tested
+  between two boards, or in any configuration other than the one above, and only with Vivado 2019.1.
+- Latency was measured on hardware only in the example's near-end loopback, from the transmit user port to
+  the receive user port: 102.4 to 105.0 ns.
+- The transmit path is 5.12 ns longer than it needs to be: the transmit width converter takes its word two
+  user clock periods later than necessary. A fix, which moves the load timing of both width converters, is
+  designed but not applied.
+- After the far end returns from a reset, the bring-up controller can skip its own receive alignment when
+  the receive check already ran one during the far end's restart. In 256 resets of the reset order that
+  showed this, it did not occur on coreRevision 41 or 42.
+- The resend window is sized from the maximum cable length setting, assuming 80 ns of transceiver latency
+  each way and 3.34 ns per meter, the speed of light in a vacuum. Signals in fiber or copper travel about a
+  third slower, so set it above the real length. Only a 20 m setting was tested.
+
+## Changes
+
+[CHANGELOG.md](CHANGELOG.md) lists the changes from upstream by core revision.
 
 ## License
 
